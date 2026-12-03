@@ -105,11 +105,9 @@ def test_timing_and_audio_restore_keep_working_with_hidden_sidecars(tmp_path):
 
 @pytest.mark.parametrize("language,backup_folder", [("tr", "yedekler"), ("en", "backups")])
 @pytest.mark.parametrize("delay_seconds", [0, 3])
-def test_codec_change_keeps_original_and_delay_source_outside_editable_root(
+def test_codec_change_retains_original_and_places_delay_parts_in_editable_root(
     tmp_path, monkeypatch, language, backup_folder, delay_seconds,
 ):
-    # A changed audio format must only expose the editable replacement at the
-    # workspace root; the pristine source and temporary mux append are backups.
     root = tmp_path / "Show.S01E01_parçalar"
     core.prepare_extraction_workspace(root, language)
     original = root / "tur.ac3"
@@ -136,12 +134,13 @@ def test_codec_change_keeps_original_and_delay_source_outside_editable_root(
     assert converted == root / "tur.aac"
     assert retained.read_bytes() == b"original AC3"
     assert not original.exists()
-    assert {p.name for p in root.iterdir() if p.is_file()} == {"tur.aac"}
-    assert core.discover_media_track_paths(root) == [converted]
+    expected_files = {"tur.aac", "tur.1.aac"} if delay_seconds else {"tur.aac"}
+    assert {p.name for p in root.iterdir() if p.is_file()} == expected_files
+    assert core.discover_media_track_paths_with_appends(root)[0] == [converted]
     assert core.find_audio_adjust_source_backup(converted) == retained
     assert len(commands) == (2 if delay_seconds else 1)
     if delay_seconds:
-        append = backups / "tur.delay-source.aac"
+        append = root / "tur.1.aac"
         assert append.is_file()
         assert core.read_audio_adjust_delay_append_path(converted) == append
     else:
@@ -267,6 +266,13 @@ def test_flat_extract_paths_and_attachment_manifest_do_not_attach_tracks(tmp_pat
     assert "metadata.txt" not in attachments
     assert "tags.xml" not in attachments
     assert "chapters.txt" not in attachments
+    resolved, missing = core.discover_attachments(core.create_auto_template_config(root), root)
+    assert not missing
+    assert {item["name"]: item["path"].relative_to(root).as_posix() for item in resolved} == {
+        "cover.jpg": "cover.jpg",
+        "font.ttf": "üstveri/font.ttf",
+        "readme.txt": "üstveri/readme.txt",
+    }
     assert core.workspace_output_directory(root) == root
 
 
@@ -318,8 +324,11 @@ def test_real_localized_extract_and_mux(tmp_path, monkeypatch, language):
     tags.write_text("<Tags><Tag><Targets/><Simple><Name>TITLE</Name><String>Film</String></Simple></Tag></Tags>", encoding="utf-8")
     decorated = tmp_path / "decorated.mkv"
     logo = Path(__file__).resolve().parents[1] / "assets" / "logo.png"
+    font = tmp_path / "SubtitleFont.ttf"
+    font.write_bytes(b"test font attachment")
     run(["mkvmerge", "--output", str(decorated), "--chapters", str(chapters), "--global-tags", str(tags),
-         "--attachment-mime-type", "image/png", "--attachment-name", "logo.png", "--attach-file", str(logo), str(source)])
+         "--attachment-mime-type", "image/png", "--attach-file", str(logo),
+         "--attachment-mime-type", "font/ttf", "--attach-file", str(font), str(source)])
     source = decorated
     folder = tmp_path / ("Film" + core.extraction_folder_suffix(language))
     core.prepare_extraction_workspace(folder, language)
@@ -336,13 +345,17 @@ def test_real_localized_extract_and_mux(tmp_path, monkeypatch, language):
             assert core.extracted_track_timestamps_path(path).is_relative_to(folder / ".gtmce")
     config = core.create_auto_template_config(folder)
     output = core.workspace_output_directory(folder) / "Film.mkv"
-    args, _ = core.build_mkvmerge_args(config, folder, output, "Film", True, video_fps="25")
+    args, missing = core.build_mkvmerge_args(config, folder, output, "Film", True, video_fps="25")
+    assert not missing
     run(args)
     core.write_generated_config(config, folder, output, "Film", True)
     rebuilt = core.identify_mkv(output)
     assert sorted(track["type"] for track in rebuilt["tracks"]) == ["audio", "subtitles", "video"]
     assert rebuilt["chapters"] and rebuilt["global_tags"]
-    assert any(attachment["file_name"] == "logo.png" for attachment in rebuilt["attachments"])
+    assert {attachment["file_name"]: attachment["content_type"] for attachment in rebuilt["attachments"]} == {
+        "logo.png": "image/png",
+        font.name: "font/ttf",
+    }
     assert output not in core.discover_media_track_paths(folder)
     assert sorted(path.name for path in folder.iterdir() if path.is_file()) == sorted(
         ["Film.mkv", *(item.output_name for item in items if item.selected and

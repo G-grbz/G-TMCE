@@ -5,6 +5,7 @@ import copy
 import gzip
 import hashlib
 import io
+import itertools
 import json
 import math
 import mimetypes
@@ -19,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import threading
 import unicodedata
 import urllib.error
@@ -240,6 +242,7 @@ UI_TEXT = {
         "track_type_video": "video",
         "track_type_subtitle": "subtitle",
         "track_type_artwork": "artwork",
+        "track_type_font": "font",
         "track_type_generic": "track",
         "error_unsupported_track_type": "Unsupported track type: {name}",
         "error_extra_subtitle_template_missing": "No subtitle template is available in the config for extra subtitles.",
@@ -353,7 +356,7 @@ UI_TEXT = {
         "window_audio_adjust_title": "Audio Adjust",
         "window_mux_tracks_title": "Add Tracks",
         "hint_batch_mux_tracks": "Changes apply only to the selected episode. Unedited episodes keep their own tracks and settings.",
-        "audio_adjust_hint": "Duration (ms): Enter a value in milliseconds. Positive (+) values delay the audio by adding silence at the beginning; negative (-) values advance it by trimming from the beginning. The first Apply keeps a reusable original backup. Every later adjustment is rebuilt from that original, so you can safely change +5000 to +4000 without manually renaming files. Positive delays encode only a short silence segment and automatically mux it with the untouched original as one track, avoiding a full-audio re-encode. Select a track and use Restore Original to discard its generated version.\n\nVolume: 1x preserves the original volume level. Values between 1.1x and 5x increase the audio volume. Higher values may introduce distortion/clipping and should be used with caution. Verify final sync after creating the MKV.",
+        "audio_adjust_hint": "Duration (ms): Enter a value in milliseconds. Positive (+) values delay the audio by adding silence at the beginning; negative (-) values advance it by trimming from the beginning. Apply saves the settings and keeps the first original. Changing only the duration reuses the audio before trimming or silence was added. For a positive duration, the silence and its numbered continuation are saved beside each other and muxed as one track. Restore Original brings back the first file and its codec.\n\nVolume: 1x preserves the original volume level. Values between 1.1x and 5x increase the audio volume. Higher values may introduce distortion/clipping and should be used with caution. Verify final sync after creating the MKV.",
         "mux_tracks_drop_hint": "Drag and drop files to add tracks, chapters, tags, or artwork",
         "button_add_tracks": "Add Files",
         "button_include_track": "Include",
@@ -440,6 +443,7 @@ UI_TEXT = {
         "toast_audio_restore_success": "Restored the original audio for {count} selected track(s).",
         "error_ffmpeg_missing": "ffmpeg is not available in 3rdParty.",
         "error_audio_adjust_none": "Select at least one audio track and enter milliseconds or change codec/output settings.",
+        "error_audio_adjust_empty": "The adjustment leaves no audio in {name}. Use a smaller trim.",
         "error_audio_restore_none": "Select at least one audio track with a retained original to restore.",
         "error_audio_restore_missing": "No retained original audio was found for: {name}",
         "info_audio_adjust_no_changes": "All selected audio tracks already have the requested settings.",
@@ -497,7 +501,7 @@ UI_TEXT = {
         "filetype_matroska": "Matroska video",
         "dialog_config_error": "Config error",
         "dialog_track_folder_title": "Select track folder",
-        "dialog_add_track_files_title": "Select tracks",
+        "dialog_add_track_files_title": "Select tracks, fonts or metadata",
         "dialog_add_append_audio_title": "Select audio append files",
         "window_subtitle_download_title": "Download Subtitles",
         "label_subtitle_api_key": "OpenSubtitles API key",
@@ -677,6 +681,7 @@ UI_TEXT = {
         "track_type_video": "video",
         "track_type_subtitle": "altyazı",
         "track_type_artwork": "görsel",
+        "track_type_font": "yazı tipi",
         "track_type_generic": "parça",
         "error_unsupported_track_type": "Desteklenmeyen parça türü: {name}",
         "error_extra_subtitle_template_missing": "Ek altyazı için config içinde kopyalanacak altyazı şablonu yok.",
@@ -790,7 +795,7 @@ UI_TEXT = {
         "window_audio_adjust_title": "Ses Ayarla",
         "window_mux_tracks_title": "Parça Ekle",
         "hint_batch_mux_tracks": "Değişiklikler yalnızca seçili bölüme uygulanır. Düzenlenmeyen bölümler kendi parçaları ve ayarlarıyla devam eder.",
-        "audio_adjust_hint": "Süre (ms): Milisaniye cinsinden girilir. Pozitif (+) değerler sesi başına sessizlik ekleyerek geciktirir; negatif (-) değerler ise baştan keserek öne alır. İlk Uygula işlemi tekrar kullanılabilir bir orijinal yedek saklar. Sonraki her ayar bu orijinalden yeniden üretilir; yani +5000 değerini dosya adı değiştirmeden güvenle +4000 yapabilirsin. Pozitif gecikmede tüm ses yeniden kodlanmaz: sadece kısa sessizlik parçası oluşturulur ve MKV yapılırken dokunulmamış orijinal sesle tek parça gibi otomatik birleştirilir. Oluşan sürümü silip orijinale dönmek için parçayı seçip Orijinali Geri Yükle'ye bas.\n\nSes: 1x orijinal ses düzeyidir. 1.1x ile 5x arasındaki değerler sesi yükseltir. Yüksek değerlerde ses bozulması (distortion/clipping) oluşabileceğinden dikkatli kullanılması önerilir. Son eşitlemeyi MKV oluştuktan sonra kontrol et.",
+        "audio_adjust_hint": "Süre (ms): Milisaniye cinsinden girilir. Pozitif (+) değerler sesi başına sessizlik ekleyerek geciktirir; negatif (-) değerler ise baştan keserek öne alır. Uygula, ayarları kaydeder ve ilk orijinal dosyayı saklar. Yalnızca süreyi değiştirirsen ses, kesim veya sessizlik eklenmeden önceki haliyle tekrar kullanılır. Pozitif sürede sessizlik ve numaralı devam parçası aynı klasöre yazılır ve MKV'ye tek ses izi olarak eklenir. Orijinali Geri Yükle ilk dosyayı kendi kodeğiyle geri getirir.\n\nSes: 1x orijinal ses düzeyidir. 1.1x ile 5x arasındaki değerler sesi yükseltir. Yüksek değerlerde ses bozulması (distortion/clipping) oluşabileceğinden dikkatli kullanılması önerilir. Son eşitlemeyi MKV oluştuktan sonra kontrol et.",
         "mux_tracks_drop_hint": "Parça, chapter, tag veya görsel eklemek için dosyaları sürükle & bırak",
         "button_add_tracks": "Dosya Ekle",
         "button_include_track": "Ekle",
@@ -877,6 +882,7 @@ UI_TEXT = {
         "toast_audio_restore_success": "{count} seçili parça için orijinal ses geri yüklendi.",
         "error_ffmpeg_missing": "ffmpeg 3rdParty içinde kullanıma hazır değil.",
         "error_audio_adjust_none": "En az bir ses parçası seç ve milisaniye gir ya da kodek/çıkış ayarını değiştir.",
+        "error_audio_adjust_empty": "{name} için kesimden sonra ses kalmadı. Daha kısa bir süre gir.",
         "error_audio_restore_none": "Geri yüklenecek orijinal yedeği olan en az bir ses parçası seç.",
         "error_audio_restore_missing": "Bu parça için saklanmış orijinal ses bulunamadı: {name}",
         "info_audio_adjust_no_changes": "Seçili ses parçalarının tamamı zaten istenen ayarlarda.",
@@ -934,7 +940,7 @@ UI_TEXT = {
         "filetype_matroska": "Matroska video",
         "dialog_config_error": "Config hatası",
         "dialog_track_folder_title": "Parça klasörü seç",
-        "dialog_add_track_files_title": "Parça seç",
+        "dialog_add_track_files_title": "Parça, yazı tipi veya üstveri seç",
         "dialog_add_append_audio_title": "İlave ses dosyalarını seç",
         "window_subtitle_download_title": "Altyazı İndir",
         "label_subtitle_api_key": "OpenSubtitles API key",
@@ -4961,6 +4967,8 @@ def mux_asset_info_from_path(path: Path) -> tuple[str, str] | None:
     target_name = ARTWORK_TARGET_NAME_ALIASES.get(name)
     if target_name:
         return "artwork", target_name
+    if path.suffix.casefold() in FONT_ATTACHMENT_EXTENSIONS:
+        return "font", path.name
     return None
 
 
@@ -5111,19 +5119,23 @@ def generated_subtitle_directory(path: Path) -> Path:
 
 
 def audio_adjust_delay_manifest_path(path: Path) -> Path:
-    """Path of the small manifest that joins a fast delayed-audio pair."""
+    """Path of the adjustment settings and managed append information."""
     return _workspace.control_path(path, ".gtmce-delay.json")
+
+
+def read_audio_adjust_manifest(path: Path) -> dict[str, Any]:
+    try:
+        payload = json.loads(audio_adjust_delay_manifest_path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
 
 
 def read_audio_adjust_delay_append_path(path: Path) -> Path | None:
     """Return the managed append source for a delayed audio track, if any."""
-    manifest = audio_adjust_delay_manifest_path(path)
-    try:
-        payload = json.loads(manifest.read_text(encoding="utf-8"))
-        append_name = str(payload.get("append") or "")
-    except (OSError, ValueError, TypeError):
-        return None
-    if not append_name:
+    payload = read_audio_adjust_manifest(path)
+    append_name = payload.get("append")
+    if not isinstance(append_name, str) or not append_name:
         return None
     if payload.get("version") == 2 and payload.get("relative_to") == "workspace":
         root = media_workspace_root(path)
@@ -5137,32 +5149,27 @@ def read_audio_adjust_delay_append_path(path: Path) -> Path | None:
         if Path(append_name).name != append_name:
             return None
         append_path = path.parent / append_name
-    if not append_path.is_file() or media_kind_from_path(append_path) != "audio":
+    if append_path == path or not append_path.is_file() or media_kind_from_path(append_path) != "audio":
+        return None
+    if "append_identity" in payload and payload["append_identity"] != audio_adjust_file_identity(append_path):
         return None
     return append_path
+
+
+def audio_adjust_append_fields(path: Path, append_path: Path) -> dict[str, Any]:
+    root = media_workspace_root(path)
+    if root is not None:
+        return {"version": 2, "relative_to": "workspace", "append": append_path.relative_to(root).as_posix()}
+    return {"version": 1, "append": append_path.name}
 
 
 def write_audio_adjust_delay_manifest(path: Path, append_path: Path, delta_seconds: float) -> None:
     """Atomically record the append source used to preserve a positive delay."""
     manifest = audio_adjust_delay_manifest_path(path)
-    temporary = manifest.with_name(f".{manifest.name}.tmp")
-    payload = {
-        "version": 1,
-        "append": append_path.name,
-        "delay_ms": round(delta_seconds * 1000),
-    }
-    root = media_workspace_root(path)
-    if root is not None:
-        payload.update(version=2, relative_to="workspace", append=str(append_path.relative_to(root)))
+    payload = {**audio_adjust_append_fields(path, append_path), "delay_ms": round(delta_seconds * 1000)}
     try:
-        manifest.parent.mkdir(parents=True, exist_ok=True)
-        temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        temporary.replace(manifest)
+        atomic_write_private_text(manifest, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
     except OSError as exc:
-        try:
-            temporary.unlink(missing_ok=True)
-        except OSError:
-            pass
         raise UserVisibleError(ui_text("error_file_prepare_failed", name=manifest.name, error=exc)) from exc
 
 
@@ -5469,7 +5476,9 @@ def discover_media_track_paths_with_appends(
         if managed_append is None:
             continue
         existing = append_paths_by_base.get(path.name.lower(), ())
-        append_paths_by_base[path.name.lower()] = (managed_append, *existing)
+        append_paths_by_base[path.name.lower()] = (managed_append, *(part for part in existing if part != managed_append))
+        if managed_append.parent == path.parent and append_part_number(managed_append) is not None:
+            append_names.add(managed_append.name.lower())
 
     root_paths = [path for path in paths if path.name.lower() not in append_names]
     return root_paths, append_paths_by_base, append_names
@@ -6134,13 +6143,25 @@ def append_to_mappings(items: list[TrackItem]) -> list[str]:
     return mappings
 
 
-def required_attachments(config: dict[str, Any], media_dir: Path) -> list[dict[str, Any]]:
+def required_attachments(
+    config: dict[str, Any],
+    media_dir: Path,
+    *,
+    auto_paths: list[Path] | None = None,
+) -> list[dict[str, Any]]:
     attachments = config.get("input", {}).get("attachments", {})
+    if auto_paths is None:
+        auto_paths = discover_auto_attachment_paths(media_dir)
+    discovered_by_name: dict[str, Path] = {}
+    for path in auto_paths:
+        discovered_by_name.setdefault(path.name, path)
     result: list[dict[str, Any]] = []
     for _, attachment in numbered_entries(attachments):
         name = str(attachment.get("name") or basename_from_config_path(str(attachment.get("fileName", ""))))
         file_name = basename_from_config_path(str(attachment.get("fileName", name)))
         path = workspace_file_path(media_dir, file_name, "artwork")
+        if not path.is_file():
+            path = discovered_by_name.get(file_name, path)
         result.append(
             {
                 "path": path,
@@ -6159,15 +6180,16 @@ def discover_attachments(
     result: list[dict[str, Any]] = []
     missing: list[str] = []
     used_names: set[str] = set()
+    auto_paths = discover_auto_attachment_paths(media_dir)
 
-    for attachment in required_attachments(config, media_dir):
+    for attachment in required_attachments(config, media_dir, auto_paths=auto_paths):
         used_names.add(str(attachment["name"]).lower())
-        if attachment["path"].exists():
+        if attachment["path"].is_file():
             result.append(attachment)
         else:
             missing.append(attachment["path"].name)
 
-    for path in discover_auto_attachment_paths(media_dir):
+    for path in auto_paths:
         attachment_name = path.name
         if attachment_name.lower() in used_names:
             continue
@@ -8450,6 +8472,17 @@ def find_audio_adjust_source_backup(path: Path) -> Path | None:
     Also accepts the old ``tur.ac3.source`` naming so existing folders remain
     recoverable after the reversible adjustment workflow was introduced.
     """
+    saved = read_audio_adjust_manifest(path)
+    original = saved.get("original")
+    if isinstance(original, str):
+        try:
+            candidate = _workspace.contained_path(media_workspace_root(path) or path.parent, original)
+            if candidate.is_file() and audio_adjust_original_path(candidate).stem == path.stem:
+                return candidate
+        except (ValueError, UserVisibleError):
+            pass
+        return None
+
     modern = audio_adjust_backup_path(path)
     legacy = path.with_name(f"{path.name}.source")
     for candidate in (modern, legacy):
@@ -8497,6 +8530,32 @@ def prepare_audio_adjust_source(path: Path) -> tuple[Path, bool]:
     return backup, True
 
 
+def audio_adjust_undelayed_path(path: Path) -> Path:
+    return _workspace.contained_path(path.parent, Path(".gtmce") / "audio-adjust" / path.name)
+
+
+def audio_adjust_file_identity(path: Path) -> list[int] | None:
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    return [info.st_size, info.st_mtime_ns]
+
+
+def audio_adjust_settings(path: Path) -> dict[str, Any]:
+    manifest = read_audio_adjust_manifest(path)
+    settings = manifest.get("settings")
+    identity = audio_adjust_file_identity(path)
+    if identity is None or manifest.get("output_identity") != identity or not isinstance(settings, dict):
+        return {}
+    if not all(isinstance(settings.get(key), str) for key in ("codec", "bitrate", "sample_rate", "channel_layout")):
+        return {}
+    if not all(type(settings.get(key)) in (int, float) and math.isfinite(settings[key])
+               for key in ("delta_seconds", "volume_multiplier", "speed_factor")):
+        return {}
+    return settings
+
+
 def upgrade_audio_adjust_backup_path(backup_path: Path) -> Path:
     """Give legacy ``track.ext.source`` backups a usable media extension."""
     if backup_path.stem.endswith(".source"):
@@ -8539,18 +8598,16 @@ def restore_audio_adjust_original(path: Path) -> Path:
     if original.exists() and original != path:
         raise UserVisibleError(ui_text("error_output_exists_choose", name=original.name))
     try:
-        if path.exists() and path != backup:
-            path.unlink()
+        removals = {path, audio_adjust_delay_manifest_path(path), audio_adjust_undelayed_path(path)}
         if managed_append is not None and managed_append != backup:
-            managed_append.unlink(missing_ok=True)
-        remove_audio_adjust_delay_manifest(path)
+            removals.add(managed_append)
         # Old positive delays consisted of ``track.ext`` (silence) plus
         # ``track.1.ext`` (audio). A legacy sidecar identifies that layout,
         # so restore can safely clear those obsolete generated parts too.
-        if re.fullmatch(r".+\.source\d*", backup.name):
-            for append_path in legacy_audio_adjust_append_paths(path):
-                append_path.unlink()
-        backup.rename(original)
+        if re.fullmatch(r".+\.source\d*", backup.name) and not read_audio_adjust_manifest(path).get("original"):
+            removals.update(legacy_audio_adjust_append_paths(path))
+        with tempfile.TemporaryDirectory(prefix=".gtmce-audio-", dir=path.parent) as directory:
+            publish_audio_adjust_files({original: backup}, removals, Path(directory))
     except OSError as exc:
         raise UserVisibleError(ui_text("error_file_prepare_failed", name=original.name, error=exc)) from exc
     return original
@@ -8767,7 +8824,21 @@ def audio_adjust_requires_reencode(task: AudioAdjustTask) -> bool:
     )
 
 
+def audio_adjust_encoding_settings(task: AudioAdjustTask) -> dict[str, str | float]:
+    return {
+        "codec": task.codec,
+        "bitrate": "" if task.codec in AUDIO_CODECS_WITHOUT_BITRATE else normalise_audio_adjust_value(task.bitrate),
+        "sample_rate": normalise_audio_adjust_value(task.sample_rate),
+        "channel_layout": normalise_audio_adjust_value(task.channel_layout),
+        "volume_multiplier": normalise_audio_volume_multiplier(task.volume_multiplier),
+        "speed_factor": task.speed_factor,
+    }
+
+
 def audio_adjust_has_work(task: AudioAdjustTask) -> bool:
+    settings = audio_adjust_settings(task.path)
+    if settings:
+        return settings != {**audio_adjust_encoding_settings(task), "delta_seconds": task.delta_seconds}
     return task.delta_seconds != 0 or audio_adjust_requires_reencode(task)
 
 
@@ -8990,6 +9061,38 @@ def run_cancellable_logged_process(
         raise UserVisibleError(ui_text("error_ffmpeg_exit", code=return_code))
 
 
+def publish_audio_adjust_files(replacements: dict[Path, Path], removals: set[Path], staging: Path) -> None:
+    """Publish the audio and its sidecars together, rolling back failed moves."""
+    previous: dict[Path, Path] = {}
+    published: dict[Path, Path] = {}
+    try:
+        for index, destination in enumerate(sorted(removals | replacements.keys())):
+            if destination.exists() or destination.is_symlink():
+                if destination.is_dir():
+                    raise IsADirectoryError(str(destination))
+                saved = staging / f"previous-{index}"
+                destination.replace(saved)
+                previous[destination] = saved
+        for destination, source in replacements.items():
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            source.replace(destination)
+            published[destination] = source
+    except OSError:
+        for destination, source in reversed(published.items()):
+            destination.replace(source)
+        for destination, saved in previous.items():
+            saved.replace(destination)
+        raise
+
+
+def audio_adjust_visible_append_path(target: Path, previous_append: Path | None) -> Path:
+    """Keep the generated continuation beside the silence without replacing user parts."""
+    for number in itertools.count(1):
+        candidate = target.with_name(f"{target.stem}.{number}{target.suffix}")
+        if candidate == previous_append or not (candidate.exists() or candidate.is_symlink()):
+            return candidate
+
+
 def run_audio_adjust_task(
     task: AudioAdjustTask,
     log: Callable[[str], None],
@@ -9000,176 +9103,147 @@ def run_audio_adjust_task(
 ) -> Path:
     validate_audio_adjust_task(task)
     ffmpeg = ffmpeg_path()
-    output_suffix = AUDIO_OUTPUT_SUFFIXES.get(task.codec, task.path.suffix)
-    target = task.path.with_suffix(output_suffix)
-    needs_reencode = audio_adjust_requires_reencode(task)
-    temporary_target = target.with_name(f".{target.stem}.gtmce-adjust{target.suffix}")
-    temporary_append: Path | None = None
-    managed_append: Path | None = None
-    backup_path: Path | None = None
-    created_backup = False
-    previous_managed_append = read_audio_adjust_delay_append_path(task.path)
-
-    if target != task.path and target.exists():
+    target = task.path.with_suffix(AUDIO_OUTPUT_SUFFIXES.get(task.codec, task.path.suffix))
+    if target != task.path and (target.exists() or target.is_symlink()):
         raise UserVisibleError(ui_text("error_output_exists_choose", name=target.name))
 
-    try:
-        if temporary_target.exists():
-            temporary_target.unlink()
-        backup_path, created_backup = prepare_audio_adjust_source(task.path)
-        backup_path = upgrade_audio_adjust_backup_path(backup_path)
-        if task.delta_seconds > 0:
-            lavfi = f"anullsrc=channel_layout={task.channel_layout}:sample_rate={task.sample_rate}"
-            if needs_reencode:
-                managed_append = _workspace.backup_path(target, f"{target.stem}.delay-source{target.suffix}")
-                managed_append.parent.mkdir(parents=True, exist_ok=True)
-                temporary_append = managed_append.with_name(
-                    f".{managed_append.stem}.gtmce-adjust{managed_append.suffix}"
-                )
-                if temporary_append.exists():
-                    temporary_append.unlink()
-                if managed_append.exists() and managed_append != previous_managed_append:
-                    raise UserVisibleError(
-                        ui_text("error_output_exists_choose", name=managed_append.name)
-                    )
-                source_args = [
-                    ffmpeg,
-                    "-y",
-                    "-i",
-                    str(backup_path),
-                    "-map",
-                    "0:a:0",
-                    "-vn",
-                    "-sn",
-                    "-dn",
-                    *ffmpeg_audio_filter_args(task),
-                    *ffmpeg_audio_output_args(task),
-                    str(temporary_append),
-                ]
-                run_cancellable_logged_process(
-                    source_args,
-                    log,
-                    cancel_event=cancel_event,
-                    register_process=register_process,
-                    unregister_process=unregister_process,
-                )
-            else:
-                # No conversion, speed, or volume change: only encode the
-                # short silence segment. The full original stream stays
-                # untouched and is appended during muxing.
-                managed_append = backup_path
-            delay_args = [
-                ffmpeg,
-                "-y",
-                "-f",
-                "lavfi",
-                "-t",
-                f"{task.delta_seconds:.6f}".rstrip("0").rstrip("."),
-                "-i",
-                lavfi,
-                "-vn",
-                "-sn",
-                "-dn",
-                *ffmpeg_audio_output_args(task),
-                str(temporary_target),
-            ]
-            run_cancellable_logged_process(
-                delay_args,
-                log,
-                cancel_event=cancel_event,
-                register_process=register_process,
-                unregister_process=unregister_process,
-            )
-        elif task.delta_seconds < 0:
-            trim_args = [
-                ffmpeg,
-                "-y",
-                "-ss",
-                f"{abs(task.delta_seconds):.6f}".rstrip("0").rstrip("."),
-                "-i",
-                str(backup_path),
-                "-map",
-                "0:a:0",
-                "-vn",
-                "-sn",
-                "-dn",
-            ]
-            if needs_reencode:
-                trim_args.extend(ffmpeg_audio_filter_args(task))
-                trim_args.extend(ffmpeg_audio_output_args(task))
-            else:
-                trim_args.extend(["-c:a", "copy"])
-            trim_args.append(str(temporary_target))
-            run_cancellable_logged_process(
-                trim_args,
-                log,
-                cancel_event=cancel_event,
-                register_process=register_process,
-                unregister_process=unregister_process,
-            )
-        else:
-            encode_args = [
-                ffmpeg,
-                "-y",
-                "-i",
-                str(backup_path),
-                "-map",
-                "0:a:0",
-                "-vn",
-                "-sn",
-                "-dn",
-                *ffmpeg_audio_filter_args(task),
-                *ffmpeg_audio_output_args(task),
-                str(temporary_target),
-            ]
-            run_cancellable_logged_process(
-                encode_args,
-                log,
-                cancel_event=cancel_event,
-                register_process=register_process,
-                unregister_process=unregister_process,
-            )
-    except Exception:
-        for temporary in (temporary_target, temporary_append):
-            if temporary is None or not temporary.exists():
-                continue
-            try:
-                temporary.unlink()
-            except OSError as exc:
-                log(ui_text("error_output_delete_failed", name=temporary.name, error=exc))
-        if created_backup and backup_path is not None and backup_path.exists() and not task.path.exists():
-            try:
-                backup_path.rename(task.path)
-            except OSError as exc:
-                log(ui_text("error_file_prepare_failed", name=task.path.name, error=exc))
-        raise
+    original = find_audio_adjust_source_backup(task.path)
+    previous_manifest = read_audio_adjust_manifest(task.path)
+    if original is None and previous_manifest.get("original"):
+        raise UserVisibleError(ui_text("error_audio_restore_missing", name=task.path.name))
+    source = original or task.path
+    if not source.is_file():
+        raise UserVisibleError(ui_text("error_asr_audio_missing", path=source))
+    backup = original or audio_adjust_backup_path(task.path)
+    previous_append = read_audio_adjust_delay_append_path(task.path)
+    previous_cache = audio_adjust_undelayed_path(task.path)
+    cache = audio_adjust_undelayed_path(target)
+    settings = audio_adjust_encoding_settings(task)
+    previous_settings = audio_adjust_settings(task.path)
+    previous_settings.pop("delta_seconds", None)
+    source_defaults = previous_manifest.get("source_defaults")
+    source_identity = audio_adjust_file_identity(source)
+    if previous_manifest.get("source_identity") != source_identity:
+        previous_settings = {}
+    encoding_fields = ("codec", "bitrate", "sample_rate", "channel_layout")
+    if not previous_settings or not isinstance(source_defaults, dict) or not all(
+        isinstance(source_defaults.get(key), str) for key in encoding_fields
+    ):
+        source_defaults = audio_probe_defaults(source) if original is not None else {
+            "codec": task.original_codec or codec_from_audio_track(source),
+            "bitrate": task.original_bitrate,
+            "sample_rate": task.original_sample_rate,
+            "channel_layout": task.original_channel_layout,
+        }
+
+    def run(args: list[str]) -> None:
+        run_cancellable_logged_process(
+            [ffmpeg, "-y", *args],
+            log,
+            cancel_event=cancel_event,
+            register_process=register_process,
+            unregister_process=unregister_process,
+        )
 
     try:
-        temporary_target.replace(target)
-        if temporary_append is not None and managed_append is not None:
-            temporary_append.replace(managed_append)
-        if task.path != target and task.path.exists():
-            task.path.unlink()
-        if task.delta_seconds > 0 and managed_append is not None:
-            if task.path != target:
-                remove_audio_adjust_delay_manifest(task.path)
-            write_audio_adjust_delay_manifest(target, managed_append, task.delta_seconds)
-        else:
-            remove_audio_adjust_delay_manifest(task.path)
-            if task.path != target:
-                remove_audio_adjust_delay_manifest(target)
-        if (
-            previous_managed_append is not None
-            and previous_managed_append != backup_path
-            and previous_managed_append != managed_append
-        ):
-            previous_managed_append.unlink(missing_ok=True)
-    except OSError as exc:
+        with tempfile.TemporaryDirectory(prefix=".gtmce-audio-", dir=task.path.parent) as directory:
+            staging = Path(directory)
+            staged_target = staging / target.name
+            replacements = {target: staged_target}
+            manifest_path = audio_adjust_delay_manifest_path(target)
+            removals = {task.path, previous_cache, audio_adjust_delay_manifest_path(task.path)}
+            if previous_append is not None and previous_append != backup:
+                removals.add(previous_append)
+
+            undelayed = source
+            cache_identity = None
+            if (
+                previous_settings == settings
+                and (identity := audio_adjust_file_identity(previous_cache)) is not None
+                and identity == previous_manifest.get("cache_identity")
+            ):
+                undelayed = previous_cache
+                cache_identity = identity
+                removals.discard(previous_cache)
+            else:
+                source_task = replace(
+                    task,
+                    original_codec=source_defaults["codec"],
+                    original_bitrate=source_defaults["bitrate"],
+                    original_sample_rate=source_defaults["sample_rate"],
+                    original_channel_layout=source_defaults["channel_layout"],
+                )
+                if audio_adjust_requires_reencode(source_task):
+                    undelayed = staging / f"undelayed{target.suffix}"
+                    run([
+                        "-i", str(source), "-map", "0:a:0", "-vn", "-sn", "-dn",
+                        *ffmpeg_audio_filter_args(task), *ffmpeg_audio_output_args(task), str(undelayed),
+                    ])
+                    cache_identity = audio_adjust_file_identity(undelayed)
+                    replacements[cache] = undelayed
+
+            manifest: dict[str, Any] = {
+                "settings": {**settings, "delta_seconds": task.delta_seconds},
+                "source_defaults": source_defaults,
+                "source_identity": source_identity,
+                "original": backup.relative_to(media_workspace_root(task.path) or task.path.parent).as_posix(),
+            }
+            if cache_identity is not None:
+                manifest["cache_identity"] = cache_identity
+
+            if task.delta_seconds > 0:
+                append = audio_adjust_visible_append_path(target, previous_append)
+                if append == previous_append and previous_settings == settings and (
+                    audio_adjust_file_identity(append) == audio_adjust_file_identity(undelayed)
+                ):
+                    removals.discard(append)
+                    staged_append = append
+                else:
+                    staged_append = staging / append.name
+                    shutil.copy2(undelayed, staged_append)
+                    replacements[append] = staged_append
+                seconds = f"{task.delta_seconds:.6f}".rstrip("0").rstrip(".")
+                lavfi = f"anullsrc=channel_layout={task.channel_layout}:sample_rate={task.sample_rate}"
+                run([
+                    "-f", "lavfi", "-i", lavfi, "-t", seconds, "-vn", "-sn", "-dn",
+                    *ffmpeg_audio_output_args(task), str(staged_target),
+                ])
+                manifest.update(audio_adjust_append_fields(target, append))
+                manifest["delay_ms"] = round(task.delta_seconds * 1000)
+                manifest["append_identity"] = audio_adjust_file_identity(staged_append)
+            elif task.delta_seconds < 0:
+                seconds = f"{abs(task.delta_seconds):.6f}".rstrip("0").rstrip(".")
+                run([
+                    "-i", str(undelayed), "-ss", seconds, "-map", "0:a:0", "-vn", "-sn", "-dn",
+                    "-c:a", "copy", str(staged_target),
+                ])
+            else:
+                shutil.copy2(undelayed, staged_target)
+
+            identity = audio_adjust_file_identity(staged_target)
+            if identity is None or identity[0] == 0:
+                raise UserVisibleError(ui_text("error_audio_adjust_empty", name=target.name))
+            if cancel_event is not None and cancel_event.is_set():
+                raise OperationCancelled(ui_text("log_operation_cancelled"))
+            manifest["output_identity"] = identity
+            staged_manifest = staging / "settings.json"
+            atomic_write_private_text(staged_manifest, json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
+            replacements[manifest_path] = staged_manifest
+
+            if original is None:
+                backup.parent.mkdir(parents=True, exist_ok=True)
+                task.path.rename(backup)
+            try:
+                publish_audio_adjust_files(replacements, removals, staging)
+            except OSError:
+                if original is None:
+                    backup.rename(task.path)
+                raise
+    except (OSError, ValueError) as exc:
         raise UserVisibleError(ui_text("error_file_prepare_failed", name=target.name, error=exc)) from exc
 
     log(ui_text("log_audio_adjust_ready", name=target.name))
     return target
-
 
 
 def identify_mkv(source: Path) -> dict[str, Any]:

@@ -105,8 +105,9 @@ def test_confirmation_keeps_episode_customizations_isolated_and_unvisited_defaul
     app.start_mux()
     extra = batch.tmp / "spa.srt"
     extra.write_text("subtitle")
-    app.add_mux_track_paths([extra])
-    app._rebuild_mux_table_from_models()
+    font = batch.tmp / "EpisodeFont.ttf"
+    font.write_bytes(b"test font attachment")
+    app._drop_mux_track_files([extra, font])
     editor(app, extra, 3).setText("75")
     editor(app, batch.paths[0]["tur.ac3"], 3).setText("100")
     app._mux_row_inclusion_changed(core.path_identity_key(batch.paths[0]["eng.ac3"]), False)
@@ -120,9 +121,11 @@ def test_confirmation_keeps_episode_customizations_isolated_and_unvisited_defaul
     second = app.batch_mux_track_customizations_for(batch.paths[1]["tur.ac3"].parent)
     third = app.batch_mux_track_customizations_for(batch.paths[2]["tur.ac3"].parent)
     assert first[0][0].path == extra and first[0][0].delay == "75"
+    assert first[6] == [core.AdditionalMuxAsset(font, "font", font.name)]
     assert first[3][core.path_identity_key(batch.paths[0]["tur.ac3"])] == "100"
     assert core.path_identity_key(batch.paths[0]["eng.ac3"]) in first[5]
     assert second[0] == []
+    assert not second[6]
     assert second[3][core.path_identity_key(batch.paths[1]["tur.ac3"])] == "-200"
     assert third == ([], [], {}, {}, {}, set(), [], False)
     # The mux worker consumes each episode's paths and overrides independently.

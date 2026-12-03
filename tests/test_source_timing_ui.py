@@ -101,6 +101,41 @@ def test_audio_adjust_shows_source_and_retains_reference_after_codec_change(app,
     assert app.audio_adjust_rows[0]["source_timing_label"].text() == source_text
 
 
+def test_audio_adjust_reopens_with_saved_settings_and_restores_original(app, tmp_path, monkeypatch):
+    original = tmp_path / "fr.dts"
+    original.write_bytes(b"DTS original")
+    monkeypatch.setattr(core, "ffmpeg_path", lambda: "ffmpeg")
+    monkeypatch.setattr(core, "run_cancellable_logged_process",
+                        lambda args, _log, **_kwargs: (tmp_path / args[-1]).write_bytes(b"AC3 adjusted"))
+    monkeypatch.setattr(ui, "audio_probe_defaults", lambda path: {
+        "codec": path.suffix[1:], "bitrate": "448k", "sample_rate": "48000", "channel_layout": "stereo",
+    })
+    task = core.AudioAdjustTask(original, 1, "ac3", "448k", "48000", "stereo",
+                                volume_multiplier=1.4, speed_factor=core.AUDIO_SPEED_FACTORS["24000_25000"],
+                                original_codec="dts", original_bitrate="1536k",
+                                original_sample_rate="48000", original_channel_layout="stereo")
+    output = core.run_audio_adjust_task(task, lambda _message: None)
+    for _ in range(2):
+        app.open_audio_adjust_window()
+        row = app.audio_adjust_rows[0]
+        assert row["path"] == output
+        assert row["delta"].get() == "1000"
+        assert row["speed"].get() == app.tr("speed_factor_24000_25000")
+        assert row["volume_slider"].value() == 14
+        app.close_audio_adjust_window()
+
+    app.open_audio_adjust_window()
+    row = app.audio_adjust_rows[0]
+    row["selected"].set(True)
+    row["delta"].set("-1000")
+    adjustment, = app.collect_audio_adjust_tasks()
+    assert adjustment.delta_seconds == -1 and adjustment.speed_factor == task.speed_factor
+    app.restore_selected_audio_originals()
+    assert row["path"] == original and original.read_bytes() == b"DTS original"
+    assert row["delta"].get() == "" and row["speed"].get() == app.tr("speed_factor_auto")
+    assert row["volume_slider"].value() == 10 and not output.exists()
+
+
 def test_unknown_or_stale_timing_is_never_displayed_as_zero(app, tmp_path):
     audio = save_track(tmp_path, "tur.ac3", 160)
     audio.write_bytes(b"edited media")

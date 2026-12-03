@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from PySide6.QtCore import QLibraryInfo, QMimeData, QSignalBlocker, QSize, Qt, QTimer, QTranslator, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QDrag, QIcon, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QDrag, QIcon, QPainter
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -119,6 +119,17 @@ class ValueVar:
     def bind(self, callback: Callable[[Any], Any]) -> None:
         self._listeners.append(callback)
         callback(self._value)
+
+
+class HeaderLogo(QWidget):
+    def __init__(self, icon: QIcon) -> None:
+        super().__init__()
+        self.icon = icon
+        self.setFixedSize(64, 64)
+
+    def paintEvent(self, event: Any) -> None:
+        with QPainter(self) as painter:
+            self.icon.paint(painter, self.rect())
 
 
 class MuxTracksTable(QTableWidget):
@@ -790,14 +801,8 @@ class MkvCreatorApp(GTMCEControllerMixin, QMainWindow):
         h = QHBoxLayout(header)
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(10)
-        logo = QLabel()
-        logo.setFixedSize(50, 50)
-        logo.setScaledContents(True)
-        if LOGO_PATH.exists():
-            pix = QPixmap(str(LOGO_PATH))
-            if not pix.isNull():
-                logo.setPixmap(pix.scaled(50, 50, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-        h.addWidget(logo)
+        if not self.windowIcon().isNull():
+            h.addWidget(HeaderLogo(self.windowIcon()))
         title_box = QVBoxLayout()
         title_box.setSpacing(1)
         name_row = QHBoxLayout()
@@ -1877,7 +1882,9 @@ class MkvCreatorApp(GTMCEControllerMixin, QMainWindow):
 
     def add_mux_track_files(self) -> None:
         initial = self.mux_active_episode_key or self.folder_var.get() or str(APP_DIR)
-        paths, _ = QFileDialog.getOpenFileNames(self.mux_tracks_window or self, self.tr("dialog_add_track_files_title"), initial, "Media / metadata files (*)")
+        paths, _ = QFileDialog.getOpenFileNames(
+            self.mux_tracks_window or self, self.tr("dialog_add_track_files_title"), initial
+        )
         if paths:
             self.add_mux_track_paths([Path(path) for path in paths])
             self._rebuild_mux_table_from_models()
@@ -2684,9 +2691,21 @@ class MkvCreatorApp(GTMCEControllerMixin, QMainWindow):
         speed_values = [("auto", self.tr("speed_factor_auto"))] + [(key,self.tr(f"speed_factor_{key}")) for key in AUDIO_SPEED_FACTORS if key != "auto"]
         for r,item in enumerate(audio_items, start=1):
             defaults = audio_probe_defaults(item.path)
-            selected = ValueVar(False); delta = ValueVar(self.audio_adjust_delta_by_track.get(path_identity_key(item.path), "")); codec = ValueVar(defaults["codec"] if defaults["codec"] in SUPPORTED_AUDIO_ENCODERS else "eac3")
-            delta.bind(lambda value, path=item.path: self.remember_audio_adjust_delta(path, value))
-            bitrate=ValueVar(defaults["bitrate"]); rate=ValueVar(defaults["sample_rate"]); layout_var=ValueVar(defaults["channel_layout"]); volume=ValueVar(1.0); speed=ValueVar(speed_values[0][1])
+            saved = audio_adjust_settings(item.path)
+            saved_delta = f"{saved['delta_seconds'] * 1000:g}" if saved else ""
+            selected = ValueVar(False)
+            delta = ValueVar(self.audio_adjust_delta_by_track.get(path_identity_key(item.path), saved_delta))
+            codec = ValueVar(saved.get("codec", defaults["codec"]))
+            if codec.get() not in SUPPORTED_AUDIO_ENCODERS:
+                codec.set("eac3")
+            bitrate = ValueVar(saved.get("bitrate", defaults["bitrate"]))
+            rate = ValueVar(saved.get("sample_rate", defaults["sample_rate"]))
+            layout_var = ValueVar(saved.get("channel_layout", defaults["channel_layout"]))
+            volume = ValueVar(normalise_audio_volume_multiplier(saved.get("volume_multiplier", 1)))
+            speed = ValueVar(next(
+                (label for key, label in speed_values if AUDIO_SPEED_FACTORS[key] == saved.get("speed_factor")),
+                speed_values[0][1],
+            ))
             check=self._bind_check(selected,QCheckBox()); check.toggled.connect(self.update_audio_apply_all_button_state); grid.addWidget(check,r,0)
             name_host = QWidget(); name_layout = QVBoxLayout(name_host); name_layout.setContentsMargins(0, 0, 0, 0); name_layout.setSpacing(3)
             name=QLabel(item.path.name); name.setObjectName("FieldLabel"); name.setWordWrap(True); name_layout.addWidget(name)
@@ -2702,9 +2721,11 @@ class MkvCreatorApp(GTMCEControllerMixin, QMainWindow):
             grid.addWidget(bitrate_combo,r,5); grid.addWidget(rate_combo,r,6); grid.addWidget(self._bind_line(layout_var,QLineEdit()),r,7)
             volume_host=QWidget(); volume_host.setMinimumHeight(32); vh=QHBoxLayout(volume_host); vh.setContentsMargins(0,3,0,3); slider=QSlider(Qt.Horizontal); slider.setMinimumHeight(26); slider.setRange(10,50); slider.setValue(10); value_label=QLabel("1.0x"); value_label.setMinimumWidth(42)
             slider.valueChanged.connect(lambda v,var=volume,lbl=value_label: (var.set(v/10.0), lbl.setText(f"{v/10.0:.1f}x")))
+            slider.setValue(round(volume.get() * 10))
             vh.addWidget(slider,1); vh.addWidget(value_label); grid.addWidget(volume_host,r,8)
             language = track_language_value(item) or "und"
             row_data = {"path":item.path,"language":language,"selected":selected,"delta":delta,"codec":codec,"bitrate":bitrate,"sample_rate":rate,"layout":layout_var,"volume":volume,"volume_slider":slider,"volume_label":value_label,"speed":speed,"speed_values":speed_values,"defaults":defaults,"name_label":name}
+            delta.bind(lambda value, row=row_data: self.remember_audio_adjust_delta(row["path"], value))
             row_data["bitrate_combo"] = bitrate_combo
             row_data["rate_combo"] = rate_combo
             # Codec first fills both pickers with encoder-valid choices, then the
@@ -2948,14 +2969,20 @@ class MkvCreatorApp(GTMCEControllerMixin, QMainWindow):
                 failures.append(str(exc))
                 continue
             defaults = audio_probe_defaults(original)
+            self.audio_adjust_delta_by_track.pop(path_identity_key(current_path), None)
             row["path"] = original
             row["defaults"] = defaults
             row["delta"].set("")
+            self.remember_audio_adjust_delta(original, "")
             row["codec"].set(defaults["codec"] if defaults["codec"] in SUPPORTED_AUDIO_ENCODERS else "eac3")
             row["bitrate"].set(defaults["bitrate"])
             row["sample_rate"].set(defaults["sample_rate"])
             row["layout"].set(defaults["channel_layout"])
             row["volume"].set(1.0)
+            row["volume_slider"].setValue(10)
+            row["speed"].set(self.tr("speed_factor_auto"))
+            row["name_label"].setText(original.name)
+            self._refresh_audio_source_timing(row)
             slider = row.get("volume_slider")
             if isinstance(slider, QSlider):
                 slider.setValue(10)
@@ -3659,6 +3686,9 @@ class MkvCreatorApp(GTMCEControllerMixin, QMainWindow):
             if Path(row["path"]) != source:
                 continue
             row["path"] = output
+            if source != output:
+                self.audio_adjust_delta_by_track.pop(path_identity_key(source), None)
+                self.remember_audio_adjust_delta(output, row["delta"].get())
             row["selected"].set(False)
             row["defaults"] = audio_probe_defaults(output)
             label = row.get("name_label")

@@ -59,6 +59,34 @@ def test_language_switch_updates_only_uncreated_default_destination(window, tmp_
     assert window.extract_output_dir_var.get() == str(tmp_path / "My folder")
 
 
+def test_add_font_through_file_picker_and_confirm_mux(window, tmp_path, monkeypatch):
+    root = tmp_path / "Film_parçalar"
+    core.prepare_extraction_workspace(root, "tr")
+    (root / "eng.srt").touch()
+    font = tmp_path / "Subtitle Font.OTF"
+    font.write_bytes(b"test font attachment")
+    window.folder_var.set(str(root))
+    window.output_var.set(str(root / "Film.mkv"))
+    window.add_tracks_before_mux_var.set(True)
+    window.download_before_mux_var.set(False)
+    monkeypatch.setattr(ui.QFileDialog, "getOpenFileNames", lambda *args: ([str(font)], ""))
+    started = []
+    monkeypatch.setattr(window, "start_mux", lambda **kwargs: started.append(kwargs))
+
+    window.open_mux_tracks_window()
+    window.add_mux_track_files()
+    key = window.mux_window_row_key(font, "font", font.name)
+    assert window.mux_tracks_rows_by_iid[key].kind == "yazı tipi"
+    window.confirm_mux_tracks_and_start_mux()
+
+    assert started == [{"skip_track_window": True}]
+    saved = root / "üstveri" / font.name
+    assert saved.read_bytes() == font.read_bytes()
+    attachments, missing = core.discover_attachments(core.create_auto_template_config(root), root)
+    assert not missing
+    assert [(item["path"], item["mime"]) for item in attachments] == [(saved, "font/otf")]
+
+
 @pytest.fixture
 def tmdb_assets(window, tmp_path, monkeypatch):
     with BytesIO() as image:

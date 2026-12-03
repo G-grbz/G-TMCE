@@ -1,4 +1,7 @@
+from dataclasses import replace
 from pathlib import Path
+
+import pytest
 
 from src.gtmce import core
 
@@ -18,7 +21,7 @@ def audio_task(path: Path, delta_seconds: float) -> core.AudioAdjustTask:
     )
 
 
-def test_positive_adjust_uses_one_output_and_reuses_original_backup(tmp_path, monkeypatch):
+def test_positive_adjust_exposes_the_continuation_and_reuses_original_backup(tmp_path, monkeypatch):
     track = tmp_path / "tur.ac3"
     track.write_bytes(b"original audio")
     commands: list[list[str]] = []
@@ -36,20 +39,111 @@ def test_positive_adjust_uses_one_output_and_reuses_original_backup(tmp_path, mo
     assert output == track
     assert backup.read_bytes() == b"original audio"
     assert track.read_bytes() == b"generated audio"
-    assert not (tmp_path / "tur.1.ac3").exists()
     assert "-filter_complex" not in commands[0]
     assert commands[0][commands[0].index("-f") + 1] == "lavfi"
-    assert core.read_audio_adjust_delay_append_path(track) == backup
+    append = tmp_path / "tur.1.ac3"
+    assert core.read_audio_adjust_delay_append_path(track) == append
+    assert append.read_bytes() == backup.read_bytes()
 
     roots, append_paths, _append_names = core.discover_media_track_paths_with_appends(tmp_path)
     assert roots == [track]
-    assert append_paths[track.name.lower()] == (backup,)
+    assert append_paths[track.name.lower()] == (append,)
 
     core.run_audio_adjust_task(audio_task(track, 4), lambda _message: None)
 
     assert backup.read_bytes() == b"original audio"
     assert track.read_bytes() == b"generated audio"
     assert len(commands) == 2
+
+
+def test_conversion_followed_by_timing_changes_reuses_the_undelayed_audio(tmp_path, monkeypatch):
+    original = tmp_path / "fr.dts"
+    original.write_bytes(b"original DTS")
+    commands = []
+
+    def fake_run(args, _log, **_kwargs):
+        commands.append(args)
+        Path(args[-1]).write_bytes(b"generated AC3")
+
+    monkeypatch.setattr(core, "ffmpeg_path", lambda: "ffmpeg")
+    monkeypatch.setattr(core, "run_cancellable_logged_process", fake_run)
+    task = replace(audio_task(original, 0), original_codec="dts", speed_factor=25 / 24, volume_multiplier=1.4)
+    log = lambda _message: None
+    output = core.run_audio_adjust_task(task, log)
+    assert output == tmp_path / "fr.ac3"
+    cache = core.audio_adjust_undelayed_path(output)
+    assert "atempo=" in " ".join(commands[0])
+    assert len(commands) == 1
+
+    for seconds in (-1, -0.5):
+        core.run_audio_adjust_task(replace(task, path=output, delta_seconds=seconds), log)
+        assert commands[-1][commands[-1].index("-i") + 1] == str(cache)
+        assert commands[-1][commands[-1].index("-c:a") + 1] == "copy"
+    assert len(commands) == 3
+    assert core.audio_adjust_settings(output)["speed_factor"] == task.speed_factor
+    assert core.audio_adjust_settings(output)["volume_multiplier"] == 1.4
+
+    core.run_audio_adjust_task(replace(task, path=output, delta_seconds=1), log)
+    assert len(commands) == 4
+    assert core.read_audio_adjust_delay_append_path(output) == tmp_path / "fr.1.ac3"
+    assert core.restore_audio_adjust_original(output) == original
+    assert original.read_bytes() == b"original DTS"
+    assert not cache.exists() and not (tmp_path / "fr.1.ac3").exists()
+
+
+def test_positive_delay_preserves_user_numbered_parts_and_rolls_back_on_failure(tmp_path, monkeypatch):
+    track = tmp_path / "en.eac3"
+    parts = [tmp_path / f"en.{index}.eac3" for index in (1, 2)]
+    for path in [track, *parts]:
+        path.write_bytes(path.name.encode())
+    monkeypatch.setattr(core, "ffmpeg_path", lambda: "ffmpeg")
+    monkeypatch.setattr(core, "run_cancellable_logged_process",
+                        lambda args, _log, **_kwargs: Path(args[-1]).write_bytes(b"silence"))
+    task = replace(audio_task(track, 1), codec="eac3", original_codec="eac3")
+    core.run_audio_adjust_task(task, lambda _message: None)
+
+    append = tmp_path / "en.3.eac3"
+    roots, appends, _ = core.discover_media_track_paths_with_appends(tmp_path)
+    assert roots == [track]
+    assert appends[track.name] == (append, *parts)
+    assert append.read_bytes() == b"en.eac3"
+
+    def fail(*_args, **_kwargs):
+        raise core.UserVisibleError("FFmpeg failed")
+
+    monkeypatch.setattr(core, "run_cancellable_logged_process", fail)
+    with pytest.raises(core.UserVisibleError, match="FFmpeg failed"):
+        core.run_audio_adjust_task(replace(task, delta_seconds=-1), lambda _message: None)
+    assert track.read_bytes() == b"silence"
+    assert core.read_audio_adjust_delay_append_path(track) == append
+    assert core.restore_audio_adjust_original(track) == track
+    assert track.read_bytes() == b"en.eac3" and not append.exists()
+    assert [path.read_bytes() for path in parts] == [path.name.encode() for path in parts]
+
+
+def test_legacy_codec_change_migrates_before_copying_packets(tmp_path, monkeypatch):
+    track = tmp_path / "fr.ac3"
+    track.write_bytes(b"old AC3")
+    original = tmp_path / "fr.source.dts"
+    original.write_bytes(b"first DTS")
+    commands = []
+
+    def fake_run(args, _log, **_kwargs):
+        commands.append(args)
+        Path(args[-1]).write_bytes(b"new AC3")
+
+    monkeypatch.setattr(core, "ffmpeg_path", lambda: "ffmpeg")
+    monkeypatch.setattr(core, "run_cancellable_logged_process", fake_run)
+    monkeypatch.setattr(core, "audio_probe_defaults", lambda path: {
+        "codec": "dts", "bitrate": "1536k", "sample_rate": "48000", "channel_layout": "stereo",
+    })
+    task = audio_task(track, -1)
+    core.run_audio_adjust_task(task, lambda _message: None)
+    core.run_audio_adjust_task(replace(task, delta_seconds=-0.5), lambda _message: None)
+    assert [cmd[cmd.index("-c:a") + 1] for cmd in commands] == ["ac3", "copy", "copy"]
+    assert commands[0][commands[0].index("-i") + 1] == str(original)
+    restored = core.restore_audio_adjust_original(track)
+    assert restored == tmp_path / "fr.dts" and restored.read_bytes() == b"first DTS"
 
 
 def test_restore_original_discards_generated_version(tmp_path):

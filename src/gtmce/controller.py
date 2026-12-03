@@ -312,6 +312,7 @@ class GTMCEControllerMixin:
             "chapters": "chapters.txt",
             "tags": "tags.xml",
             "artwork": self.tr("track_type_artwork"),
+            "font": self.tr("track_type_font"),
         }
         return labels.get(asset_kind, self.tr("track_type_generic"))
 
@@ -424,7 +425,10 @@ class GTMCEControllerMixin:
                     self.tr("error_track_file_not_found", path=source),
                 )
                 return False
-            target = workspace_file_path(settings.media_dir, asset.target_name, "artwork" if asset.kind == "artwork" else "metadata", create=True)
+            folder_kind = "artwork" if asset.kind in {"artwork", "font"} else "metadata"
+            target = workspace_file_path(settings.media_dir, asset.target_name, folder_kind)
+            if asset.kind == "font" and not target.is_file():
+                target = workspace_file_path(settings.media_dir, asset.target_name)
             try:
                 if path_identity_key(source) == path_identity_key(target):
                     continue
@@ -451,7 +455,7 @@ class GTMCEControllerMixin:
         if (
             skip_track_window
             and self.add_tracks_before_mux_var.get()
-            and self.additional_mux_assets
+            and any(asset.kind != "font" for asset in self.additional_mux_assets)
             and not self.mux_track_download_missing_assets
         ):
             return False
@@ -473,7 +477,7 @@ class GTMCEControllerMixin:
         if skip_track_window and self.add_tracks_before_mux_var.get():
             if self.mux_track_download_missing_assets:
                 return True
-            if self.additional_mux_assets:
+            if any(asset.kind != "font" for asset in self.additional_mux_assets):
                 return False
         return settings.download_before_mux
 
