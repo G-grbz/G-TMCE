@@ -19,7 +19,7 @@ Terminal=false
 StartupNotify=true
 StartupWMClass=G-TMCE
 
-MimeType=video/x-matroska;application/x-matroska;video/webm;
+MimeType=video/x-matroska;application/x-matroska;video/webm;video/mp2t;
 
 Categories=AudioVideo;Video;Utility;
 

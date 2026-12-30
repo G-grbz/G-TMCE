@@ -242,7 +242,15 @@ class GTMCEControllerMixin:
             chapter_name=chapter_name,
             chapter_start_number=chapter_start_number,
             chapter_end_minutes=chapter_end_minutes,
+            episode_ref=self.chosen_episode_ref(media_dir, tmdb_id),
         )
+
+    def chosen_episode_ref(self, media_dir: Path, tmdb_id: str) -> EpisodeRef | None:
+        """Return the manual season/episode, only for the folder and series it was chosen for."""
+        choice = getattr(self, "tmdb_episode_choice", None)
+        if choice is None or choice[:2] != (str(media_dir.resolve()), tmdb_id):
+            return None
+        return choice[2]
 
     def chapter_options_from_settings(self, settings: AppSettings) -> ChapterOptions:
         return ChapterOptions(
@@ -952,12 +960,16 @@ class GTMCEControllerMixin:
                     return
                 raise
             self.log_queue.put(("set_tmdb_id", tmdb_id))
+            if tmdb_id != settings.tmdb_id:
+                settings.episode_ref = None
             fps = detect_first_video_fps_from_media_dir(settings.media_dir)
             self.log_queue.put(("set_video_fps", fps))
             if fps:
                 settings.video_fps = fps
                 self.queue_log(self.tr("log_video_fps_detected", fps=fps))
             episode_ref = episode_ref_from_settings(settings)
+            if settings.media_type == "tv" and episode_ref is None:
+                self.queue_log(self.tr("log_episode_not_in_names"))
             image_title = tmdb_output_title_for_language(
                 settings,
                 tmdb_id,
@@ -1274,6 +1286,7 @@ class GTMCEControllerMixin:
                     self.log_queue.put(("set_chapter_end_auto", chapter_end))
 
             source_video_durations: dict[int, int] = {}
+            separate_field_tracks: set[int] = set()
             args, missing_optional = build_mkvmerge_args(
                 config,
                 settings.media_dir,
@@ -1295,6 +1308,7 @@ class GTMCEControllerMixin:
                 register_process=self.register_active_process,
                 unregister_process=self.unregister_active_process,
                 source_video_durations=source_video_durations,
+                separate_field_tracks=separate_field_tracks,
             )
 
             self.check_cancelled()
@@ -1333,6 +1347,7 @@ class GTMCEControllerMixin:
                 settings.media_dir,
                 settings.output_path,
                 source_video_durations,
+                separate_field_tracks,
             )
             self.queue_log(self.tr("log_mkv_created", path=settings.output_path))
 
@@ -1422,6 +1437,9 @@ class GTMCEControllerMixin:
                 if source_uses_mkvextract(task.source):
                     write_extracted_track_timing(task.extract_dir, extract_items)
                     record_extracted_attachments(task.extract_dir, extract_items)
+                else:
+                    for name in finish_ffmpeg_extract(task.source, task.extract_dir, extract_items):
+                        self.queue_log(self.tr("log_extract_empty_subtitle", name=name))
 
             first_task = tasks[0]
             first_title = batch_episode_preview_title(source_dir, first_task)
@@ -1644,6 +1662,7 @@ class GTMCEControllerMixin:
                 episode_settings.output_path.parent.mkdir(parents=True, exist_ok=True)
                 episode_chapter_options = self.chapter_options_from_settings(episode_settings)
                 source_video_durations: dict[int, int] = {}
+                separate_field_tracks: set[int] = set()
                 mux_args, missing_optional = build_mkvmerge_args(
                     config,
                     episode_settings.media_dir,
@@ -1665,6 +1684,7 @@ class GTMCEControllerMixin:
                     register_process=self.register_active_process,
                     unregister_process=self.unregister_active_process,
                     source_video_durations=source_video_durations,
+                    separate_field_tracks=separate_field_tracks,
                 )
 
                 generated = write_generated_config(
@@ -1700,6 +1720,7 @@ class GTMCEControllerMixin:
                     episode_settings.media_dir,
                     episode_settings.output_path,
                     source_video_durations,
+                    separate_field_tracks,
                 )
                 self.queue_log(self.tr("log_mkv_created", path=episode_settings.output_path))
                 created_outputs.append((episode_settings.output_path, task.episode_ref))
@@ -1843,6 +1864,9 @@ class GTMCEControllerMixin:
             if source_uses_mkvextract(source):
                 write_extracted_track_timing(output_dir, items)
                 record_extracted_attachments(output_dir, items)
+            else:
+                for name in finish_ffmpeg_extract(source, output_dir, items):
+                    self.queue_log(self.tr("log_extract_empty_subtitle", name=name))
 
             fps = first_video_fps_from_identify_payload(identify_extract_source(source), source) or first_video_fps_from_items(items)
             if fps:
@@ -1883,8 +1907,11 @@ class GTMCEControllerMixin:
         media_dir: Path,
         output_path: Path,
         source_video_durations: dict[int, int],
+        separate_field_tracks: set[int] | None = None,
     ) -> None:
-        header_args = build_mkvpropedit_video_duration_args(media_dir / output_path, source_video_durations)
+        header_args = build_mkvpropedit_video_duration_args(
+            media_dir / output_path, source_video_durations, separate_field_tracks,
+        )
         self.run_cancellable_tool_process(mux_args, media_dir, "error_mkvmerge_exit", "log_mkvmerge_warnings")
         if header_args:
             self.check_cancelled()

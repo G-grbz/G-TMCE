@@ -11,7 +11,7 @@ ServiceTypes=KonqPopupMenu/Plugin
 X-KDE-ServiceTypes=KonqPopupMenu/Plugin
 X-KDE-Priority=TopLevel
 
-MimeType=video/*;audio/matroska;audio/x-matroska;audio/ogg;application/ogg;application/x-matroska;application/vnd.ms-asf;application/vnd.rn-realmedia;
+MimeType=video/*;audio/matroska;audio/x-matroska;audio/ogg;application/ogg;application/x-matroska;application/vnd.ms-asf;application/vnd.rn-realmedia;text/vnd.trolltech.linguist;
 
 Icon=g-tmce
 

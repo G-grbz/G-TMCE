@@ -321,6 +321,12 @@ UI_TEXT = {
         "label_tmdb_search_query": "Movie / TV title",
         "button_tmdb_search": "Search",
         "label_tmdb_search_status_ready": "Enter a title to search movies and TV shows.",
+        "label_tmdb_season": "Season",
+        "label_tmdb_episode": "Episode",
+        "option_tmdb_episode_none": "Not specified",
+        "label_tmdb_episodes_loading": "Loading seasons and episodes…",
+        "error_tmdb_episodes": "Could not load seasons/episodes: {error}",
+        "log_episode_not_in_names": "Season/episode could not be read from the names. Choose it in the TMDB search window (⌕).",
         "label_tmdb_search_status_searching": "Searching TMDB...",
         "label_tmdb_search_status_no_results": "No movie or TV results were found.",
         "label_tmdb_search_status_results": "Found {count} movie / TV results.",
@@ -451,6 +457,7 @@ UI_TEXT = {
         "error_audio_codec_unsupported": "Unsupported audio codec: {codec}",
         "error_ffmpeg_exit": "ffmpeg exited with error code: {code}",
         "log_audio_adjust_ready": "Audio adjustment ready: {name}",
+        "log_audio_gaps_filled": "Source audio has {count} gaps ({seconds} s in total). Filling them with silence to keep it in sync.",
         "log_audio_adjust_skipped_unchanged": "Skipped unchanged audio tracks: {count}.",
         "log_audio_adjust_command": "Audio ffmpeg command:",
         "status_adjusting_audio": "Adjusting audio...",
@@ -628,6 +635,7 @@ UI_TEXT = {
         "log_mkv_items_found": "MKV items found: {count}",
         "error_scan_extract_first": "Scan the MKV first to list available items.",
         "log_mkvextract_command": "mkvextract command:",
+        "log_extract_empty_subtitle": "No subtitles found in this track, file not kept: {name}",
         "log_ffmpeg_extract_command": "ffmpeg extract command:",
         "error_mkvextract_exit": "mkvextract exited with error code: {code}",
         "error_ffmpeg_extract_exit": "ffmpeg exited with error code: {code}",
@@ -760,6 +768,12 @@ UI_TEXT = {
         "label_tmdb_search_query": "Film / dizi adı",
         "button_tmdb_search": "Ara",
         "label_tmdb_search_status_ready": "Film veya dizi adı girerek arama yap.",
+        "label_tmdb_season": "Sezon",
+        "label_tmdb_episode": "Bölüm",
+        "option_tmdb_episode_none": "Belirtilmedi",
+        "label_tmdb_episodes_loading": "Sezonlar ve bölümler yükleniyor…",
+        "error_tmdb_episodes": "Sezon/bölüm bilgisi alınamadı: {error}",
+        "log_episode_not_in_names": "Sezon/bölüm adlardan okunamadı. TMDB arama penceresinden (⌕) seçebilirsin.",
         "label_tmdb_search_status_searching": "TMDB aranıyor...",
         "label_tmdb_search_status_no_results": "Film veya dizi sonucu bulunamadı.",
         "label_tmdb_search_status_results": "{count} film / dizi sonucu bulundu.",
@@ -890,6 +904,7 @@ UI_TEXT = {
         "error_audio_codec_unsupported": "Desteklenmeyen ses kodeki: {codec}",
         "error_ffmpeg_exit": "ffmpeg hata kodu ile bitti: {code}",
         "log_audio_adjust_ready": "Ses ayarı hazır: {name}",
+        "log_audio_gaps_filled": "Kaynak seste {count} kopukluk var (toplam {seconds} sn). Eşzaman bozulmasın diye sessizlikle dolduruluyor.",
         "log_audio_adjust_skipped_unchanged": "Aynı ayardaki ses parçaları atlandı: {count}.",
         "log_audio_adjust_command": "Ses ffmpeg komutu:",
         "status_adjusting_audio": "Ses ayarlanıyor...",
@@ -1067,6 +1082,7 @@ UI_TEXT = {
         "log_mkv_items_found": "MKV parça sayısı: {count}",
         "error_scan_extract_first": "Önce MKV Tara ile parçaları listele.",
         "log_mkvextract_command": "mkvextract komutu:",
+        "log_extract_empty_subtitle": "Bu izde altyazı bulunamadı, dosya bırakılmadı: {name}",
         "log_ffmpeg_extract_command": "ffmpeg çıkarma komutu:",
         "error_mkvextract_exit": "mkvextract hata kodu ile bitti: {code}",
         "error_ffmpeg_extract_exit": "ffmpeg hata kodu ile bitti: {code}",
@@ -1379,7 +1395,7 @@ def native_save_file(
 
     return path
 
-SUBTITLE_EXTENSIONS = {".srt", ".ass", ".ssa", ".vtt", ".sup", ".sub"}
+SUBTITLE_EXTENSIONS = {".srt", ".ass", ".ssa", ".vtt", ".sup", ".sub", ".mks"}
 VIDEO_EXTENSIONS = {
     ".h264",
     ".h265",
@@ -1421,6 +1437,7 @@ VIDEO_CONTAINER_EXTENSIONS = {
 }
 VIDEO_FILE_PATTERNS = " ".join(f"*{ext}" for ext in sorted(VIDEO_CONTAINER_EXTENSIONS))
 MATROSKA_EXTRACT_EXTENSIONS = {".mkv", ".mk3d", ".mka", ".mks", ".webm"}
+MPEGTS_EXTENSIONS = {".ts", ".m2ts", ".mts", ".m2t"}
 WINDOWS_CONTEXT_MENU_VERB = "G-TMCEExtract"
 WINDOWS_CONTEXT_MENU_LABEL = "Open with G-TMCE Extract"
 WINDOWS_CONTEXT_MENU_EXTENSIONS = tuple(sorted(VIDEO_CONTAINER_EXTENSIONS))
@@ -1434,6 +1451,9 @@ LINUX_EXTRACT_MIME_TYPES = (
     "application/x-matroska",
     "application/vnd.ms-asf",
     "application/vnd.rn-realmedia",
+    # KDE's name for .ts when it goes by the extension alone (network folders
+    # and other places where it does not read the file contents).
+    "text/vnd.trolltech.linguist",
 )
 LINUX_KDE_SERVICE_MENU_DIRS = (
     ("kio", "servicemenus"),
@@ -1880,7 +1900,7 @@ Icon={APP_ID}
 Terminal=false
 StartupNotify=true
 Categories=AudioVideo;Video;
-MimeType=video/x-matroska;application/x-matroska;video/webm;
+MimeType=video/x-matroska;application/x-matroska;video/webm;video/mp2t;
 Keywords=MKV;Matroska;Mux;Extract;Subtitle;
 Keywords[tr]=MKV;Matroska;Birleştir;Çıkar;Altyazı;
 """
@@ -1992,15 +2012,17 @@ def remove_stale_appimage_service_menu_for_system_install() -> list[str]:
     expected = linux_kde_service_menu_contents(data_home / APP_ID / f"{APP_NAME}.AppImage")
     # Exact old generated contents remain ours after tightening MIME matching.
     # Keep customized definitions, including user-level system-menu overrides.
-    previous = expected.replace(
-        "MimeType=" + ";".join(LINUX_EXTRACT_MIME_TYPES) + ";",
-        "MimeType=application/octet-stream;video/*;",
-    )
+    current_types = "MimeType=" + ";".join(LINUX_EXTRACT_MIME_TYPES) + ";"
+    generated = {
+        expected,
+        expected.replace(current_types, "MimeType=application/octet-stream;video/*;"),
+        expected.replace("text/vnd.trolltech.linguist;", ""),
+    }
     errors: list[str] = []
     removed = False
     for path in linux_appimage_managed_service_menu_paths():
         try:
-            if path.is_file() and path.read_text(encoding="utf-8") in {expected, previous}:
+            if path.is_file() and path.read_text(encoding="utf-8") in generated:
                 path.unlink()
                 removed = True
         except OSError as exc:
@@ -2020,7 +2042,9 @@ def remove_stale_appimage_desktop_entry_for_system_install() -> list[str]:
     path = data_home / "applications" / f"{APP_ID}.desktop"
     expected = linux_appimage_desktop_entry_contents(data_home / APP_ID / f"{APP_NAME}.AppImage")
     try:
-        if path.is_symlink() or not path.is_file() or path.read_text(encoding="utf-8") != expected:
+        # Entries written before .ts support remain ours as well.
+        generated = {expected, expected.replace("video/mp2t;", "")}
+        if path.is_symlink() or not path.is_file() or path.read_text(encoding="utf-8") not in generated:
             return []
         path.unlink()
         refresh_linux_kde_service_menu_cache()
@@ -2571,6 +2595,8 @@ class AppSettings:
     chapter_name: str
     chapter_start_number: str
     chapter_end_minutes: str
+    # Chosen by hand in the TMDB search window; wins over names on disk.
+    episode_ref: EpisodeRef | None = None
 
 
 @dataclass(frozen=True)
@@ -2652,6 +2678,7 @@ class ExtractItem:
     codec_delay_ns: int = 0
     source_fps: str = ""
     source_default_duration_ns: int = 0
+    codec: str = ""
 
 
 @dataclass
@@ -4034,31 +4061,48 @@ def season_folder_name(
     return safe_filename_stem(f"{title} - {name}")
 
 
-def parse_episode_ref_from_text(value: str) -> EpisodeRef | None:
-    text = value.lower()
-    patterns = (
-        r"(?:^|[^a-z0-9])s(\d{1,2})[ ._\-]*e(\d{1,3})(?:$|[^a-z0-9])",
-        r"(?:^|[^a-z0-9])(\d{1,2})x(\d{1,3})(?:$|[^a-z0-9])",
-        (
-            r"(?:season|sezon)[ ._\-]*(\d{1,2}).{0,30}?"
-            r"(?:episode|ep|bolum|bölüm)[ ._\-]*(\d{1,3})"
-        ),
+_NAME_GAP = r"[ ._\-,]*"
+_EPISODE_WORD = r"(?:episode|ep|bolum|bölüm)"
+EPISODE_REF_PATTERNS = tuple(
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        # S01E02, S01.E02 and double episodes such as S01E02E03 or S01E02-E03
+        r"(?<![a-z0-9])s(\d{1,2})[ ._\-]*e(\d{1,4})(?!\d)",
+        r"(?<![a-z0-9])(\d{1,2})x(\d{1,3})(?![a-z0-9])",
+        # 1. Sezon 2. Bölüm, but not the "2 Sezon 1 Bölüm" in "Dizi 2 Sezon 1 Bölüm 3"
+        rf"(?<!\d)(\d{{1,2}}){_NAME_GAP}(?:season|sezon){_NAME_GAP}(\d{{1,3}}){_NAME_GAP}{_EPISODE_WORD}"
+        rf"(?!{_NAME_GAP}\d{{1,3}}(?![a-z0-9]))",
+        # Sezon 1 2. Bölüm
+        rf"(?:season|sezon){_NAME_GAP}(\d{{1,2}})[ ._\-,]+(\d{{1,3}}){_NAME_GAP}{_EPISODE_WORD}"
+        rf"(?!{_NAME_GAP}\d{{1,3}}(?![a-z0-9]))",
+        # Season 1 Episode 2
+        rf"(?:season|sezon){_NAME_GAP}(\d{{1,2}})(?!\d).{{0,30}}?{_EPISODE_WORD}{_NAME_GAP}(\d{{1,3}})(?![a-z0-9])",
     )
-    for pattern in patterns:
-        match = re.search(pattern, text, re.IGNORECASE)
-        if match:
-            season = int(match.group(1))
-            episode = int(match.group(2))
-            if season >= 0 and episode > 0:
-                return EpisodeRef(season, episode)
+)
+# "NOW_HD_Title_2026-12-30_14-58-01": a TV recording named by its start time.
+RECORDING_NAME_PATTERN = re.compile(r"^(.+?)[ _]+(\d{4}-\d{2}-\d{2})[ _T]+\d{2}-\d{2}-\d{2}(?!\d)")
+
+
+def find_episode_marker(value: str) -> tuple[EpisodeRef, int] | None:
+    """Return the season/episode in a name and the position where it starts."""
+    for pattern in EPISODE_REF_PATTERNS:
+        match = pattern.search(value)
+        if match and int(match.group(2)) > 0:
+            return EpisodeRef(int(match.group(1)), int(match.group(2))), match.start()
     return None
+
+
+def parse_episode_ref_from_text(value: str) -> EpisodeRef | None:
+    found = find_episode_marker(value)
+    return found[0] if found else None
 
 
 def parse_season_number_from_text(value: str) -> int | None:
     text = value.lower()
     patterns = (
         r"(?:^|[^a-z0-9])s(\d{1,2})(?:$|[^a-z0-9])",
-        r"(?:season|sezon)[ ._\-]*(\d{1,2})",
+        r"(?:season|sezon)[ ._\-]*(\d{1,2})(?!\d)",
+        r"(?<!\d)(\d{1,2})[ ._\-]*(?:season|sezon)",
     )
     for pattern in patterns:
         match = re.search(pattern, text, re.IGNORECASE)
@@ -4071,7 +4115,8 @@ def parse_episode_number_from_text(value: str) -> int | None:
     text = value.lower()
     patterns = (
         r"(?:^|[^a-z0-9])e(\d{1,3})(?:$|[^a-z0-9])",
-        r"(?:episode|ep|bolum|bölüm)[ ._\-]*(\d{1,3})",
+        r"(?:episode|ep|bolum|bölüm)[ ._\-]*(\d{1,3})(?![a-z0-9])",
+        r"(?<!\d)(\d{1,3})[ ._\-]*(?:bolum|bölüm)",
     )
     for pattern in patterns:
         match = re.search(pattern, text, re.IGNORECASE)
@@ -4079,6 +4124,53 @@ def parse_episode_number_from_text(value: str) -> int | None:
             episode = int(match.group(1))
             if episode > 0:
                 return episode
+    return None
+
+
+def recording_date_from_path(path: Path) -> str:
+    """Return the broadcast day (YYYY-MM-DD) from a TV recording's name."""
+    for name in (path.name, path.parent.name):
+        match = RECORDING_NAME_PATTERN.match(name)
+        if match:
+            return match.group(2)
+    return ""
+
+
+def tmdb_selectable_seasons(details: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return a series' seasons in order, with specials (season 0) last."""
+    seasons = [
+        season for season in details.get("seasons") or []
+        if isinstance(season.get("season_number"), int) and season.get("episode_count")
+    ]
+    return sorted(seasons, key=lambda season: (season["season_number"] == 0, season["season_number"]))
+
+
+def suggested_tmdb_season(
+    seasons: list[dict[str, Any]], episode_ref: EpisodeRef | None, recording_date: str,
+) -> int | None:
+    numbers = [season["season_number"] for season in seasons]
+    if episode_ref is not None and episode_ref.season in numbers:
+        return episode_ref.season
+    if recording_date:
+        aired = [
+            season["season_number"] for season in seasons
+            if season["season_number"] and season.get("air_date") and season["air_date"] <= recording_date
+        ]
+        if aired:
+            return aired[-1]
+    return numbers[0] if numbers else None
+
+
+def suggested_tmdb_episode(
+    episodes: list[dict[str, Any]], episode_number: int | None, recording_date: str,
+) -> int | None:
+    """Choose by the number in the name, or by a recording's broadcast day."""
+    for episode in episodes:
+        if episode_number is not None:
+            if episode.get("episode_number") == episode_number:
+                return episode_number
+        elif recording_date and episode.get("air_date") == recording_date:
+            return episode["episode_number"]
     return None
 
 
@@ -4105,6 +4197,8 @@ def episode_ref_from_path(path: Path, default_season: int | None = None) -> Epis
 def episode_ref_from_settings(settings: AppSettings) -> EpisodeRef | None:
     if settings.media_type != "tv":
         return None
+    if settings.episode_ref is not None:
+        return settings.episode_ref
     for candidate in (settings.media_dir, settings.output_path):
         parsed = episode_ref_from_path(candidate)
         if parsed is not None:
@@ -4153,6 +4247,15 @@ def clean_release_title(value: str) -> str:
 
 def parse_release_name(name: str) -> tuple[str, str]:
     stem = name
+    recording = RECORDING_NAME_PATTERN.match(stem)
+    if recording:
+        # The date is the broadcast day, not a release year. Recorders also put
+        # the channel first ("NOW HD Title").
+        stem = clean_release_title(recording.group(1).replace("_", " "))
+        stem = re.sub(r"(?i)^(?:\S+ ){1,3}?(?:HD|FHD|UHD|4K) (?=\S)", "", stem)
+    marker = find_episode_marker(stem)
+    if marker is not None and clean_release_title(stem[:marker[1]]):
+        stem = stem[:marker[1]]
     year_match = re.search(r"(?:^|[ ._\-\[\(])((?:19|20)\d{2})(?:$|[ ._\-\]\)])", stem)
     if year_match:
         title = clean_release_title(stem[: year_match.start()])
@@ -4278,6 +4381,8 @@ def tmdb_search_query_variants(query: str) -> list[str]:
     # "Hep Yek 1"). Keep the original query first so genuine numbered titles
     # remain the preferred match.
     add(re.sub(r"\s+\d{1,2}$", "", base))
+    # "Title 3. Bölüm" names an episode without its season.
+    add(re.sub(r"(?i)\s+\d{1,3}[ .]*(?:bölüm|bolum)\b.*$", "", base))
 
     # Release names often omit Turkish possessive apostrophes: Gölgenin ->
     # Gölge'nin and Günün -> Gü'nün.
@@ -5239,6 +5344,49 @@ def read_extracted_track_timing(path: Path, *, media_path: Path | None = None) -
     return None
 
 
+def read_timestamp_map(path: Path) -> list[float]:
+    with path.open(encoding="utf-8") as handle:
+        return [float(line) for line in handle if line.strip() and not line.startswith("#")]
+
+
+@dataclass(frozen=True)
+class AudioGaps:
+    timestamps: Path
+    count: int
+    missing_ms: float
+
+
+def audio_source_gaps(source: Path) -> AudioGaps | None:
+    """Find missing packets or a late start in an original audio track.
+
+    Raw tracks simply continue after lost packets. Decoding one without its
+    timestamp map closes every gap, so the sound runs ahead a little more each
+    time. Broadcast recordings can lose many seconds this way.
+    """
+    # WAV is not split into the packets which the timestamp map describes.
+    if source.suffix.lower() == ".wav":
+        return None
+    try:
+        original = audio_adjust_original_path(source) if source.stem.endswith(".source") else source
+        if read_extracted_track_timing(original, media_path=source) is None:
+            return None
+        timestamps = extracted_track_timestamps_path(original)
+        times = read_timestamp_map(timestamps)
+    except (OSError, ValueError, UserVisibleError):
+        return None
+    if len(times) < 3:
+        return None
+    steps = [after - before for before, after in zip(times, times[1:])]
+    usual = sorted(steps)[len(steps) // 2]
+    # Repeated timestamps come from laced blocks and do not locate the packets.
+    if usual <= 0 or sum(step < usual - 10 for step in steps) * 100 > len(steps):
+        return None
+    gaps = [step - usual for step in steps if step - usual > 10]
+    if not gaps and times[0] <= 10:
+        return None
+    return AudioGaps(timestamps, len(gaps), sum(gaps))
+
+
 def audio_adjust_source_timing(path: Path) -> dict[str, Any] | None:
     """Show original timing even after an edit, without reusing it for muxing."""
     backup = find_audio_adjust_source_backup(path)
@@ -5314,7 +5462,7 @@ def adjusted_extracted_timestamps(path: Path, offset_ms: int, stretch_by: str) -
 
 
 def write_extracted_track_timing(output_dir: Path, items: list[ExtractItem]) -> None:
-    """Commit timing sidecars only after a successful Matroska extraction."""
+    """Commit timing sidecars only after a successful extraction."""
     for item in items:
         if not item.selected or item.kind != "track" or item.track_type not in {"audio", "video"}:
             continue
@@ -5424,6 +5572,18 @@ def muxed_source_video_duration_ns(item: TrackItem) -> int:
         duration = int(1_000_000_000 / fps)
     stretch_by = str(item.track.get("stretchBy") or "").strip()
     return int(Decimal(duration) * timestamp_stretch_factor(stretch_by))
+
+
+def video_has_separate_fields(item: TrackItem, duration_ns: int) -> bool:
+    """Whether the timestamp map has a block per field, not per frame (1080i TV)."""
+    if duration_ns <= 0:
+        return False
+    try:
+        times = read_timestamp_map(Path(str(item.track.get("timestamps") or "")))
+    except (OSError, ValueError):
+        return False
+    span = times[-1] - times[0] if len(times) > 1 else 0
+    return span > 0 and 1.05 < (len(times) - 1) * duration_ns / 1_000_000 / span < 2.1
 
 
 def append_part_number(path: Path) -> tuple[str, int] | None:
@@ -6511,6 +6671,7 @@ def build_mkvmerge_args(
     unregister_process: Callable[[subprocess.Popen[Any]], None] | None = None,
     *,
     source_video_durations: dict[int, int] | None = None,
+    separate_field_tracks: set[int] | None = None,
 ) -> tuple[list[str], list[str]]:
     if cancel_event is not None and cancel_event.is_set():
         raise OperationCancelled(ui_text("log_operation_cancelled"))
@@ -6549,6 +6710,8 @@ def build_mkvmerge_args(
             duration = muxed_source_video_duration_ns(item)
             if duration > 0:
                 source_video_durations[track_number] = duration
+                if separate_field_tracks is not None and video_has_separate_fields(item, duration):
+                    separate_field_tracks.add(track_number)
 
     attachments, missing_attachments = discover_attachments(config, media_dir)
     missing_optional.extend(missing_attachments)
@@ -6615,7 +6778,9 @@ def build_mkvmerge_args(
     return args, sorted(set(missing_optional))
 
 
-def build_mkvpropedit_video_duration_args(output_path: Path, durations: dict[int, int]) -> list[str]:
+def build_mkvpropedit_video_duration_args(
+    output_path: Path, durations: dict[int, int], separate_field_tracks: set[int] | None = None,
+) -> list[str]:
     if not durations:
         return []
     # With a v2 timestamp file, mkvmerge derives DefaultDuration from the
@@ -6627,6 +6792,10 @@ def build_mkvpropedit_video_duration_args(output_path: Path, durations: dict[int
     args = [mkvpropedit, str(output_path.resolve())]
     for track_number, duration in durations.items():
         args.extend(["--edit", f"track:v{track_number}", "--set", f"default-duration={duration}"])
+    for track_number in sorted(separate_field_tracks or ()):
+        # mkvmerge counts every field as a frame in the statistics tags, so
+        # players and MediaInfo would show 25 fps video as 50 fps.
+        args.extend(["--tags", f"track:v{track_number}:"])
     return args
 
 
@@ -8835,10 +9004,20 @@ def audio_adjust_encoding_settings(task: AudioAdjustTask) -> dict[str, str | flo
     }
 
 
+def audio_adjust_needs_gap_repair(path: Path) -> bool:
+    """Whether a generated track predates gap filling and is out of sync."""
+    if read_audio_adjust_manifest(path).get("gaps_filled"):
+        return False
+    source = find_audio_adjust_source_backup(path)
+    return source is not None and audio_source_gaps(source) is not None
+
+
 def audio_adjust_has_work(task: AudioAdjustTask) -> bool:
     settings = audio_adjust_settings(task.path)
     if settings:
-        return settings != {**audio_adjust_encoding_settings(task), "delta_seconds": task.delta_seconds}
+        if settings != {**audio_adjust_encoding_settings(task), "delta_seconds": task.delta_seconds}:
+            return True
+        return bool(read_audio_adjust_manifest(task.path).get("cache_identity")) and audio_adjust_needs_gap_repair(task.path)
     return task.delta_seconds != 0 or audio_adjust_requires_reencode(task)
 
 
@@ -8987,8 +9166,20 @@ def ffmpeg_audio_filter_chain(task: AudioAdjustTask) -> list[str]:
     return filters
 
 
-def ffmpeg_audio_filter_args(task: AudioAdjustTask) -> list[str]:
-    filters = ffmpeg_audio_filter_chain(task)
+def ffmpeg_can_drop_changed_frames(ffmpeg: str) -> bool:
+    args = [ffmpeg, "-hide_banner", "-h", "full"]
+    try:
+        process = subprocess.run(
+            args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **subprocess_common_kwargs(),
+            check=False, env=third_party_subprocess_env(), executable=third_party_subprocess_executable(args),
+        )
+    except OSError:
+        return False
+    return "-drop_changed" in (process.stdout or "")
+
+
+def ffmpeg_audio_filter_args(task: AudioAdjustTask, gap_filter: str = "") -> list[str]:
+    filters = [*([gap_filter] if gap_filter else []), *ffmpeg_audio_filter_chain(task)]
     if not filters:
         return []
     return ["-filter:a", ",".join(filters)]
@@ -9021,6 +9212,7 @@ def run_cancellable_logged_process(
     cancel_event: threading.Event | None = None,
     register_process: Callable[[subprocess.Popen[Any]], None] | None = None,
     unregister_process: Callable[[subprocess.Popen[Any]], None] | None = None,
+    accepted_codes: tuple[int, ...] = (0,),
 ) -> None:
     if cancel_event is not None and cancel_event.is_set():
         raise OperationCancelled(ui_text("log_operation_cancelled"))
@@ -9057,7 +9249,7 @@ def run_cancellable_logged_process(
         if unregister_process is not None:
             unregister_process(process)
 
-    if return_code != 0:
+    if return_code not in accepted_codes:
         raise UserVisibleError(ui_text("error_ffmpeg_exit", code=return_code))
 
 
@@ -9157,13 +9349,17 @@ def run_audio_adjust_task(
 
             undelayed = source
             cache_identity = None
+            gaps = audio_source_gaps(source)
+            gaps_filled = False
             if (
                 previous_settings == settings
+                and (gaps is None or previous_manifest.get("gaps_filled"))
                 and (identity := audio_adjust_file_identity(previous_cache)) is not None
                 and identity == previous_manifest.get("cache_identity")
             ):
                 undelayed = previous_cache
                 cache_identity = identity
+                gaps_filled = gaps is not None
                 removals.discard(previous_cache)
             else:
                 source_task = replace(
@@ -9173,11 +9369,36 @@ def run_audio_adjust_task(
                     original_sample_rate=source_defaults["sample_rate"],
                     original_channel_layout=source_defaults["channel_layout"],
                 )
-                if audio_adjust_requires_reencode(source_task):
+                # Moving a copied track loses its timestamp map as well, so a
+                # noticeably broken source has to be re-encoded for that too.
+                if audio_adjust_requires_reencode(source_task) or (gaps is not None and gaps.missing_ms >= 500):
                     undelayed = staging / f"undelayed{target.suffix}"
+                    audio_input, input_args, gap_filter = source, [], ""
+                    mkvmerge = third_party_tool_path("mkvmerge") if gaps is not None else None
+                    if gaps is not None and mkvmerge:
+                        log(ui_text("log_audio_gaps_filled", count=gaps.count, seconds=f"{gaps.missing_ms / 1000:.1f}"))
+                        audio_input = staging / "timed.mka"
+                        # mkvmerge warns (code 1) about each damaged packet.
+                        run_cancellable_logged_process(
+                            [mkvmerge, "--disable-lacing", "--timestamps", f"0:{gaps.timestamps}", str(source),
+                             "--output", str(audio_input)],
+                            lambda _message: None,
+                            cancel_event=cancel_event,
+                            register_process=register_process,
+                            unregister_process=unregister_process,
+                            accepted_codes=(0, 1),
+                        )
+                        gap_filter = "aresample=async=1:min_hard_comp=0.01"
+                        if ffmpeg_can_drop_changed_frames(ffmpeg):
+                            # A damaged header can claim another sample rate.
+                            # That restarts the filters, and first_pts would
+                            # then insert everything from zero once more.
+                            input_args = ["-drop_changed:a", "1"]
+                            gap_filter += ":first_pts=0"
+                        gaps_filled = True
                     run([
-                        "-i", str(source), "-map", "0:a:0", "-vn", "-sn", "-dn",
-                        *ffmpeg_audio_filter_args(task), *ffmpeg_audio_output_args(task), str(undelayed),
+                        *input_args, "-i", str(audio_input), "-map", "0:a:0", "-vn", "-sn", "-dn",
+                        *ffmpeg_audio_filter_args(task, gap_filter), *ffmpeg_audio_output_args(task), str(undelayed),
                     ])
                     cache_identity = audio_adjust_file_identity(undelayed)
                     replacements[cache] = undelayed
@@ -9190,6 +9411,8 @@ def run_audio_adjust_task(
             }
             if cache_identity is not None:
                 manifest["cache_identity"] = cache_identity
+            if gaps_filled:
+                manifest["gaps_filled"] = True
 
             if task.delta_seconds > 0:
                 append = audio_adjust_visible_append_path(target, previous_append)
@@ -9452,6 +9675,8 @@ def track_output_extension(track: dict[str, Any]) -> str:
             return "ogg"
         if "L3" in codec_id or "mp3" in codec:
             return "mp3"
+        if "L2" in codec_id or "mp2" in codec:
+            return "mp2"
         if "PCM" in codec_id or "pcm" in codec:
             return "wav"
         return "audio"
@@ -9474,8 +9699,12 @@ def track_output_extension(track: dict[str, Any]) -> str:
             return "vtt"
         if "PGS" in codec_id or "hdmv" in codec:
             return "sup"
-        if "VOBSUB" in codec_id:
-            return "sub"
+        if codec == "dvb_teletext":
+            return "srt"
+        if codec in {"dvb_subtitle", "dvd_subtitle"}:
+            # FFmpeg names. Bitmap subtitles without a raw FFmpeg muxer: its
+            # ".sub" is MicroDVD text, so keep them in a Matroska file.
+            return "mks"
         return "sub"
 
     return "bin"
@@ -9836,6 +10065,7 @@ def build_extract_items(identify_payload: dict[str, Any], source: Path | None = 
                     int(track.get("properties", {}).get("default_duration") or 0)
                     if use_mkvextract and track_type == "video" else 0
                 ),
+                codec=codec,
             )
         )
 
@@ -9987,6 +10217,21 @@ def source_uses_mkvextract(source: Path) -> bool:
     return source.suffix.lower() in MATROSKA_EXTRACT_EXTENSIONS
 
 
+def source_is_mpegts(source: Path) -> bool:
+    """Recognize MPEG-TS by its sync bytes, or by name if a capture starts mid-packet."""
+    try:
+        with source.open("rb") as stream:
+            header = stream.read(197)
+    except OSError:
+        header = b""
+    # Plain packets are 188 bytes; M2TS puts a 4-byte timecode before each one.
+    if len(header) > 188 and header[0] == header[188] == 0x47:
+        return True
+    if len(header) > 196 and header[4] == header[196] == 0x47:
+        return True
+    return source.suffix.lower() in MPEGTS_EXTENSIONS and detect_extract_container(source) in {"other", "unknown"}
+
+
 def extract_container_mismatch(source: Path) -> str:
     """Report only recognizable, mislabeled Matroska/MP4 content."""
     actual = detect_extract_container(source)
@@ -10083,6 +10328,8 @@ def apply_extract_language_selection(
 def ffmpeg_extract_extension(item: ExtractItem) -> str:
     """Return a real filename extension that ffmpeg can infer as an output format."""
     ext = item.extension.lower().lstrip(".")
+    if ext == "sub":
+        return "mks"
     if ext and ext not in {"video", "audio", "track", "bin"}:
         return ext
 
@@ -10165,6 +10412,26 @@ def ffmpeg_subtitle_encoder_for_extension(extension: str) -> str:
     }.get(ext, "")
 
 
+def extracted_track_packets_path(path: Path) -> Path:
+    return _workspace.control_path(path, ".packets.txt")
+
+
+def ffmpeg_extract_output_args(item: ExtractItem, extension: str) -> list[str]:
+    codec = item.codec.lower()
+    if item_is_subtitle_track(item):
+        encoder = ffmpeg_subtitle_encoder_for_extension(extension)
+        if encoder:
+            return ["-c:s", encoder]
+        return ["-c", "copy", *(["-f", "matroska"] if extension == "mks" else [])]
+    if codec == "aac_latm":
+        # Broadcast AAC cannot be copied into ADTS; mkvmerge reads LOAS/LATM.
+        return ["-c", "copy", "-f", "latm"]
+    if codec in {"pcm_bluray", "pcm_dvd"}:
+        return ["-c:a", "pcm_s24le"]
+    bsf = ffmpeg_video_bsf_for_extension(extension)
+    return ["-c", "copy", *(["-bsf:v", bsf] if bsf else [])]
+
+
 def build_ffmpeg_extract_args(
     source: Path,
     output_dir: Path,
@@ -10180,7 +10447,17 @@ def build_ffmpeg_extract_args(
         raise UserVisibleError(ui_text("error_extract_non_matroska_metadata"))
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    args = [ffmpeg, "-hide_banner", "-y", "-i", str(source)]
+    args = [ffmpeg, "-hide_banner", "-y"]
+    for item in selected:
+        if item.kind == "track" and item.codec.lower() == "dvb_teletext":
+            # Decode the subtitle pages only, not news/weather/programme pages.
+            args.extend([
+                f"-txt_page:{item.item_id}", "subtitle",
+                f"-txt_format:{item.item_id}", "text",
+                f"-fix_sub_duration:{item.item_id}",
+            ])
+    args.extend(["-i", str(source)])
+    log_packets = source_is_mpegts(source)
 
     used_paths: set[str] = set()
     for item in selected:
@@ -10189,19 +10466,14 @@ def build_ffmpeg_extract_args(
         output_path = ffmpeg_extract_output_path(output_dir, item, used_paths)
         output_extension = output_path.suffix.lower().lstrip(".")
         args.extend(["-map", f"0:{item.item_id}"])
-        subtitle_encoder = (
-            ffmpeg_subtitle_encoder_for_extension(output_extension)
-            if item_is_subtitle_track(item)
-            else ""
-        )
-        if subtitle_encoder:
-            args.extend(["-c:s", subtitle_encoder])
-        else:
-            args.extend(["-c", "copy"])
-            bsf = ffmpeg_video_bsf_for_extension(output_extension)
-            if bsf:
-                args.extend(["-bsf:v", bsf])
+        args.extend(ffmpeg_extract_output_args(item, output_extension))
         args.append(str(output_path))
+        if log_packets and item.codec.lower() != "dvb_teletext":
+            # Raw tracks lose their timestamps, but broadcast audio and video
+            # start at different times. List the packets in the same pass.
+            packets = extracted_track_packets_path(output_path)
+            packets.parent.mkdir(parents=True, exist_ok=True)
+            args.extend(["-map", f"0:{item.item_id}", "-c", "copy", "-f", "framecrc", str(packets)])
 
     for item in selected:
         if item.kind == "chapters":
@@ -10228,6 +10500,59 @@ def build_ffmpeg_extract_args(
             ])
 
     return args
+
+
+def read_packet_timestamps(packets: Path) -> list[Decimal]:
+    """Return framecrc packet times in milliseconds, in presentation order."""
+    numerator, denominator = Decimal(1), Decimal(1000)
+    result: list[Decimal] = []
+    with packets.open(encoding="utf-8") as handle:
+        for line in handle:
+            if line.startswith("#tb "):
+                numerator, denominator = map(Decimal, line.split(":", 1)[1].strip().split("/"))
+            elif line.strip() and not line.startswith("#"):
+                _stream, dts, pts, duration = (part.strip() for part in line.split(",", 4)[:4])
+                value = pts if pts != "NOPTS" else dts
+                if value != "NOPTS":
+                    result.append(Decimal(value) * 1000 * numerator / denominator)
+                else:
+                    # Every packet needs an entry, or later ones would shift.
+                    step = Decimal(duration) * 1000 * numerator / denominator
+                    result.append(result[-1] + step if result else Decimal(0))
+    return sorted(result)
+
+
+def finish_ffmpeg_extract(source: Path, output_dir: Path, items: list[ExtractItem]) -> list[str]:
+    """Save MPEG-TS track timing and return the names of removed empty subtitles."""
+    if not source_is_mpegts(source):
+        return []
+    empty: list[str] = []
+    used_paths: set[str] = set()
+    for item in items:
+        if not item.selected or item.kind != "track" or item.item_id is None:
+            continue
+        path = ffmpeg_extract_output_path(output_dir, item, used_paths)
+        packets = extracted_track_packets_path(path)
+        try:
+            if item_is_subtitle_track(item):
+                has_content = bool(read_packet_timestamps(packets)) if packets.is_file() else (
+                    path.is_file() and path.stat().st_size > 0
+                )
+                if not has_content:
+                    path.unlink(missing_ok=True)
+                    empty.append(path.name)
+            elif packets.is_file() and media_kind_from_path(path) is not None:
+                timestamps = read_packet_timestamps(packets)
+                if timestamps:
+                    atomic_write_private_text(
+                        extracted_track_timestamps_path(path),
+                        "\n".join(["# timestamp format v2", *(f"{value:.6f}" for value in timestamps)]) + "\n",
+                    )
+            packets.unlink(missing_ok=True)
+        except (OSError, ValueError, InvalidOperation) as exc:
+            raise UserVisibleError(ui_text("error_file_prepare_failed", name=path.name, error=exc)) from exc
+    write_extracted_track_timing(output_dir, items)
+    return empty
 
 
 def build_extract_command(

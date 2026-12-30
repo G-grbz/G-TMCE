@@ -356,6 +356,15 @@ class MkvCreatorApp(GTMCEControllerMixin, QMainWindow):
         self.subtitle_results_trees_by_target: dict[int, QTableWidget] = {}
         self.subtitle_search_button: QPushButton | None = None
         self.tmdb_search_window: QDialog | None = None
+        # (track folder, TMDB ID, season/episode) chosen in the search window.
+        self.tmdb_episode_choice: tuple[str, str, EpisodeRef] | None = None
+        self.tmdb_episode_panel: QWidget | None = None
+        self.tmdb_season_combo: QComboBox | None = None
+        self.tmdb_episode_combo: QComboBox | None = None
+        self.tmdb_episode_status: QLabel | None = None
+        self.tmdb_episode_request = 0
+        self.tmdb_episode_series_id = ""
+        self.tmdb_episode_cache: dict[tuple[str, int], list[dict[str, Any]]] = {}
         self.tmdb_search_tree: QTableWidget | None = None
         self.tmdb_lookup_button: QPushButton | None = None
         self.tmdb_search_action_button: QPushButton | None = None
@@ -3724,6 +3733,7 @@ class MkvCreatorApp(GTMCEControllerMixin, QMainWindow):
         status=QLabel(); status.setObjectName("StatusText"); self.tmdb_search_status_var.bind(lambda v:status.setText(str(v))); card_layout.addWidget(status)
         table=QTableWidget(0,5); table.setSelectionBehavior(QAbstractItemView.SelectRows); table.setSelectionMode(QAbstractItemView.SingleSelection); table.verticalHeader().setVisible(False); table.setAlternatingRowColors(True); table.horizontalHeader().setSectionResizeMode(1,QHeaderView.Stretch); table.horizontalHeader().setSectionResizeMode(2,QHeaderView.Stretch); table.doubleClicked.connect(lambda _i:self.use_selected_tmdb_search_result())
         self.tmdb_search_tree=table; self._refresh_tmdb_headers(); card_layout.addWidget(table,1)
+        table.itemSelectionChanged.connect(self._tmdb_selection_changed); card_layout.addWidget(self._build_tmdb_episode_panel())
         actions=QHBoxLayout(); actions.addStretch(1); actions.addWidget(self._button("button_cancel",self.close_tmdb_search_window)); actions.addWidget(self._button("button_tmdb_use_selected",self.use_selected_tmdb_search_result,primary=True)); card_layout.addLayout(actions)
         self.tmdb_search_status_var.set(self.tr("label_tmdb_search_status_ready")); dialog.finished.connect(lambda _r:self._clear_tmdb_refs()); dialog.show(); query.setFocus()
 
@@ -3737,6 +3747,151 @@ class MkvCreatorApp(GTMCEControllerMixin, QMainWindow):
 
     def _clear_tmdb_refs(self) -> None:
         self.tmdb_search_window=None; self.tmdb_search_tree=None; self.tmdb_search_action_button=None; self.tmdb_search_results=[]
+        self.tmdb_episode_request += 1
+        self.tmdb_episode_panel = self.tmdb_season_combo = self.tmdb_episode_combo = self.tmdb_episode_status = None
+        self.tmdb_episode_series_id = ""
+        self.tmdb_episode_cache = {}
+
+    def _build_tmdb_episode_panel(self) -> QWidget:
+        panel = QWidget()
+        row = QHBoxLayout(panel)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.tmdb_season_combo = QComboBox()
+        self.tmdb_season_combo.setMinimumWidth(170)
+        self.tmdb_season_combo.currentIndexChanged.connect(lambda _index: self._load_tmdb_episodes())
+        self.tmdb_episode_combo = QComboBox()
+        self.tmdb_episode_combo.setMaxVisibleItems(20)
+        self.tmdb_episode_status = QLabel()
+        self.tmdb_episode_status.setObjectName("StatusText")
+        row.addWidget(self._field_label("label_tmdb_season"))
+        row.addWidget(self.tmdb_season_combo)
+        row.addWidget(self._field_label("label_tmdb_episode"))
+        row.addWidget(self.tmdb_episode_combo, 1)
+        row.addWidget(self.tmdb_episode_status)
+        panel.hide()
+        self.tmdb_episode_panel = panel
+        return panel
+
+    def _selected_tmdb_result(self) -> dict[str, Any] | None:
+        table = self.tmdb_search_tree
+        item = table.item(table.currentRow(), 0) if table is not None and table.currentRow() >= 0 else None
+        index = item.data(Qt.UserRole) if item is not None else None
+        if index is None or not 0 <= int(index) < len(self.tmdb_search_results):
+            return None
+        return self.tmdb_search_results[int(index)]
+
+    def _tmdb_episode_hint(self) -> tuple[EpisodeRef | None, int | None, str]:
+        """Return the known season/episode, a bare episode number and a recording's day."""
+        raw = self.folder_var.get().strip()
+        if not raw:
+            return None, None, ""
+        folder = Path(raw).expanduser()
+        ref = self.chosen_episode_ref(folder, self.tmdb_episode_series_id) or episode_ref_from_path(folder)
+        number = ref.episode if ref else parse_episode_number_from_text(folder.name)
+        return ref, number, recording_date_from_path(folder)
+
+    def _tmdb_selection_changed(self) -> None:
+        if self.tmdb_episode_panel is None:
+            return
+        result = self._selected_tmdb_result()
+        is_tv = result is not None and result.get("media_type") == "tv"
+        series_id = str(result.get("id") or "") if result is not None and is_tv else ""
+        self.tmdb_episode_panel.setVisible(is_tv)
+        if series_id == self.tmdb_episode_series_id:
+            return
+        self.tmdb_episode_series_id = series_id
+        self.tmdb_episode_request += 1
+        for combo in (self.tmdb_season_combo, self.tmdb_episode_combo):
+            blocker = QSignalBlocker(combo)
+            combo.clear()
+            combo.setEnabled(False)
+            del blocker
+        if series_id:
+            # Wait briefly, so that moving through the list does not load each row.
+            request = self.tmdb_episode_request
+            self.tmdb_episode_status.setText(self.tr("label_tmdb_episodes_loading"))
+            QTimer.singleShot(250, lambda: self._fetch_tmdb_episode_data(request, f"/tv/{series_id}", "tmdb_seasons"))
+
+    def _fetch_tmdb_episode_data(self, request: int, path: str, kind: str) -> None:
+        if request != self.tmdb_episode_request:
+            return
+        client = TMDBClient(self.api_key_var.get().strip())
+        params = {"language": detail_language(self.ui_language_var.get())}
+
+        def work() -> None:
+            try:
+                self.log_queue.put((kind, (request, client.get_json(path, params))))
+            except Exception as exc:
+                self.log_queue.put(("tmdb_episode_error", (request, str(exc))))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def show_tmdb_episode_error(self, request: int, message: str) -> None:
+        if request == self.tmdb_episode_request and self.tmdb_episode_status is not None:
+            self.tmdb_episode_status.setText(self.tr("error_tmdb_episodes", error=message))
+
+    def set_tmdb_seasons(self, request: int, details: dict[str, Any]) -> None:
+        combo = self.tmdb_season_combo
+        if request != self.tmdb_episode_request or combo is None:
+            return
+        self.tmdb_episode_status.setText("")
+        seasons = tmdb_selectable_seasons(details)
+        ref, _number, recording_date = self._tmdb_episode_hint()
+        blocker = QSignalBlocker(combo)
+        combo.clear()
+        for season in seasons:
+            number = season["season_number"]
+            name = str(season.get("name") or localized_season_label(number, self.ui_language_var.get()))
+            combo.addItem(name if str(number) in name else f"{number} · {name}", number)
+        combo.setCurrentIndex(combo.findData(suggested_tmdb_season(seasons, ref, recording_date)))
+        combo.setEnabled(bool(seasons))
+        del blocker
+        self._load_tmdb_episodes()
+
+    def _load_tmdb_episodes(self) -> None:
+        season = self.tmdb_season_combo.currentData() if self.tmdb_season_combo is not None else None
+        if season is None:
+            return
+        self.tmdb_episode_request += 1
+        self.tmdb_episode_combo.clear()
+        self.tmdb_episode_combo.setEnabled(False)
+        cached = self.tmdb_episode_cache.get((self.tmdb_episode_series_id, season))
+        if cached is not None:
+            self.set_tmdb_episodes(self.tmdb_episode_request, {"season_number": season, "episodes": cached})
+            return
+        self.tmdb_episode_status.setText(self.tr("label_tmdb_episodes_loading"))
+        self._fetch_tmdb_episode_data(
+            self.tmdb_episode_request, f"/tv/{self.tmdb_episode_series_id}/season/{season}", "tmdb_episodes",
+        )
+
+    def set_tmdb_episodes(self, request: int, details: dict[str, Any]) -> None:
+        combo = self.tmdb_episode_combo
+        if request != self.tmdb_episode_request or combo is None:
+            return
+        self.tmdb_episode_status.setText("")
+        season = self.tmdb_season_combo.currentData()
+        episodes = [item for item in details.get("episodes") or [] if item.get("episode_number")]
+        self.tmdb_episode_cache[(self.tmdb_episode_series_id, season)] = episodes
+        combo.clear()
+        combo.addItem(self.tr("option_tmdb_episode_none"), None)
+        for episode in episodes:
+            number = episode["episode_number"]
+            text = " · ".join(filter(None, (str(number), str(episode.get("name") or ""), str(episode.get("air_date") or ""))))
+            combo.addItem(text, number)
+        ref, number, recording_date = self._tmdb_episode_hint()
+        if ref is not None and ref.season != season:
+            number, recording_date = None, ""
+        suggestion = suggested_tmdb_episode(episodes, number, recording_date)
+        combo.setCurrentIndex(max(0, combo.findData(suggestion)) if suggestion is not None else 0)
+        combo.setEnabled(True)
+
+    def _picked_tmdb_episode(self, tmdb_id: str) -> tuple[bool, EpisodeRef | None]:
+        """Return whether episodes were offered for this series, and the chosen one."""
+        combo = self.tmdb_episode_combo
+        if combo is None or not combo.count() or tmdb_id != self.tmdb_episode_series_id:
+            return False, None
+        episode = combo.currentData()
+        return True, None if episode is None else EpisodeRef(self.tmdb_season_combo.currentData(), episode)
 
     def set_tmdb_search_results(self, results: list[dict[str, Any]]) -> None:
         self.tmdb_search_results=results
@@ -3783,6 +3938,8 @@ class MkvCreatorApp(GTMCEControllerMixin, QMainWindow):
         if not tmdb_id:
             return
 
+        offered, picked_ref = self._picked_tmdb_episode(tmdb_id) if media_type == "tv" else (False, None)
+
         # Manual selection must keep the exact chosen TMDB record.  The old Qt
         # port called start_find_tmdb_id(auto=True) here, which searched the
         # folder again and could replace/ignore the user's explicit selection.
@@ -3802,6 +3959,13 @@ class MkvCreatorApp(GTMCEControllerMixin, QMainWindow):
 
         settings.tmdb_id = tmdb_id
         settings.media_type = media_type
+        if offered:
+            # The previous output name can still carry another series' episode.
+            settings.output_path = settings.media_dir / DEFAULT_OUTPUT_NAME
+            settings.episode_ref = picked_ref
+            self.tmdb_episode_choice = (
+                (str(settings.media_dir.resolve()), tmdb_id, picked_ref) if picked_ref is not None else None
+            )
         self.save_preferences()
         self.close_tmdb_search_window()
 
@@ -3819,6 +3983,8 @@ class MkvCreatorApp(GTMCEControllerMixin, QMainWindow):
                 self.queue_log(self.tr("log_video_fps_detected", fps=fps))
 
             episode_ref = episode_ref_from_settings(settings)
+            if settings.media_type == "tv" and episode_ref is None:
+                self.queue_log(self.tr("log_episode_not_in_names"))
             image_title = tmdb_output_title_for_language(
                 settings,
                 tmdb_id,
@@ -4308,6 +4474,9 @@ class MkvCreatorApp(GTMCEControllerMixin, QMainWindow):
             elif kind=="set_tmdb_id":self.tmdb_id_var.set(str(value))
             elif kind=="overwrite_tmdb_assets_used":self.overwrite_tmdb_assets_var.set(False)
             elif kind=="set_tmdb_search_results":self.set_tmdb_search_results(list(value))
+            elif kind=="tmdb_seasons":self.set_tmdb_seasons(*value)
+            elif kind=="tmdb_episodes":self.set_tmdb_episodes(*value)
+            elif kind=="tmdb_episode_error":self.show_tmdb_episode_error(*value)
             elif kind=="set_tmdb_search_status":self.tmdb_search_status_var.set(str(value))
             elif kind=="set_title":self.title_var.set(str(value))
             elif kind=="set_title_if_empty":

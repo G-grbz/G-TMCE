@@ -161,7 +161,7 @@ Comment=Extract and create MKV files with TMDB metadata support
 Exec=${APP_NAME} --extract %f
 Icon=${APP_NAME}
 Categories=AudioVideo;Video;
-MimeType=video/x-matroska;application/x-matroska;video/webm;
+MimeType=video/x-matroska;application/x-matroska;video/webm;video/mp2t;
 Terminal=false
 DESKTOP
 

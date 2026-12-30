@@ -65,6 +65,7 @@ G-TMCE automates the entire process and keeps every MKV organized using predicta
 - TMDB metadata and artwork integration
 - Automatic `tags.xml` generation
 - Automatic output naming from TMDB titles
+- Season and episode selection in the TMDB search window for single episodes; TV recordings suggest the episode aired that day
 - Automatic chapter generation
 - Language-aware audio and subtitle ordering
 - Default audio/subtitle selection rules
@@ -81,6 +82,7 @@ G-TMCE automates the entire process and keeps every MKV organized using predicta
 - FPS-aware video extraction
 - Extraction output ready for re-muxing
 - Real container detection from the file header (a renamed MP4 uses FFmpeg rather than mkvextract)
+- TV recordings (`.ts` / `.m2ts`): DVB subtitles as `.mks`, teletext subtitle pages as `.srt`, and original audio/video timing kept for re-muxing
 - Separate **Rest off / Gerisi pasif** checkboxes beside audio/subtitle priorities: only the listed languages start selected during extraction; other tracks including `und` remain available for manual selection
 
 ### 🔊 Audio Processing
@@ -376,7 +378,7 @@ tr.ass
 |---|---|
 | Video | `.h264` `.h265` `.hevc` `.avc` `.m1v` `.m2v` `.ivf` |
 | Audio | `.aac` `.ac3` `.eac3` `.ec3` `.dts` `.dtshd` `.flac` `.m4a` `.mp2` `.mp3` `.ogg` `.opus` `.thd` `.truehd` `.wav` |
-| Subtitle | `.srt` `.ass` `.ssa` `.vtt` `.sup` `.sub` |
+| Subtitle | `.srt` `.ass` `.ssa` `.vtt` `.sup` `.sub` `.mks` |
 
 ### Language Tokens
 
