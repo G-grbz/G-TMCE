@@ -1749,6 +1749,103 @@ def _prepare_translation_model(
     return model_path
 
 
+class _MemorySafeTranslator:
+    """Keep CTranslate2 calls inside whatever VRAM is free right now.
+
+    The model alone can nearly fill a 6 GB card that also drives the desktop,
+    so a fixed batch size cannot be safe. Batches that run out of memory are
+    split and the smaller size is remembered for the rest of the job. Only a
+    single item that still does not fit is decoded on the CPU. Search settings
+    never change, so translation quality does not depend on free memory.
+    """
+
+    # Scoring materialises logits for every target position. With MADLAD's
+    # 256k vocabulary that costs about 2 MiB per position, padding included.
+    _SCORE_POSITIONS = 256
+
+    def __init__(self, translator: Any, load_cpu: Callable[[], Any], logger: Callable[[str], None]):
+        self._translator = translator
+        self._load_cpu = load_cpu
+        self._logger = logger
+        self._cpu: Any = None
+        self._limits: dict[str, float] = {"score": self._SCORE_POSITIONS, "translate": float("inf")}
+        self._too_large: dict[str, float] = {"score": float("inf"), "translate": float("inf")}
+        self._stale_error = False
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._translator, name)
+
+    def translate_batch(self, source_tokens: list[list[str]], **kwargs: Any) -> list[Any]:
+        beam = max(1, int(kwargs.get("beam_size", 2)))
+        decoding = int(kwargs.get("max_decoding_length", 256))
+        costs = [(len(tokens) + decoding) * beam for tokens in source_tokens]
+        return self._run(
+            "translate", costs, len(costs),
+            lambda engine, start, end: engine.translate_batch(source_tokens[start:end], **kwargs),
+        )
+
+    def score_batch(
+        self, source: list[list[str]], target: list[list[str]], *, max_batch_size: int = 0, **kwargs: Any,
+    ) -> list[Any]:
+        costs = [max(1, len(tokens)) for tokens in target]
+        return self._run(
+            "score", costs, max_batch_size or len(costs),
+            lambda engine, start, end: engine.score_batch(source[start:end], target[start:end], **kwargs),
+        )
+
+    def _run(self, kind: str, costs: list[int], max_items: int, call: Callable[[Any, int, int], list[Any]]) -> list[Any]:
+        results: list[Any] = []
+        start = 0
+        while start < len(costs):
+            end, longest = start + 1, costs[start]
+            while end < len(costs) and end - start < max_items:
+                widest = max(longest, costs[end])
+                if widest * (end - start + 1) > self._limits[kind]:
+                    break
+                end, longest = end + 1, widest
+            cost = longest * (end - start)
+            if end - start == 1 and cost >= self._too_large[kind]:
+                results.extend(call(self._cpu_translator(), start, end))
+                start = end
+                continue
+            try:
+                chunk = call(self._translator, start, end)
+            except RuntimeError as exc:
+                message = str(exc).lower()
+                if "out of memory" in message:
+                    self._stale_error = True
+                    self._shrink(kind, cost, end - start)
+                    continue
+                # After an OOM, CTranslate2 can report one leftover CUDA error
+                # from the failed call. Repeat the same batch exactly once.
+                if self._stale_error and "cuda" in message:
+                    self._stale_error = False
+                    continue
+                raise
+            self._stale_error = False
+            results.extend(chunk)
+            start = end
+        return results
+
+    def _shrink(self, kind: str, cost: int, items: int) -> None:
+        if items > 1:
+            self._limits[kind] = cost / 2
+            self._logger(f"G-TMCE AI Translation: GPU memory is full; retrying with smaller {kind} batches")
+        else:
+            self._limits[kind] = min(self._limits[kind], cost)
+            self._too_large[kind] = cost
+            self._logger(f"G-TMCE AI Translation: one {kind} item does not fit in GPU memory; using the CPU for items this long")
+
+    def _cpu_translator(self) -> Any:
+        if self._cpu is None:
+            self._logger("G-TMCE AI Translation: loading multilingual model on cpu/int8...")
+            try:
+                self._cpu = self._load_cpu()
+            except Exception as exc:
+                raise UserVisibleError(ui_text("error_translation_failed", error=exc)) from exc
+        return self._cpu
+
+
 def _load_translation_runtime(
     model_path: Path,
     logger: Callable[[str], None],
@@ -1799,7 +1896,14 @@ def _load_translation_runtime(
             )
         except Exception as cpu_exc:
             raise UserVisibleError(ui_text("error_translation_failed", error=cpu_exc)) from cpu_exc
+        return translator, tokenizer
 
+    if device == "cuda":
+        translator = _MemorySafeTranslator(
+            translator,
+            lambda: ctranslate2.Translator(str(model_path), device="cpu", compute_type="int8"),
+            logger,
+        )
     return translator, tokenizer
 
 
